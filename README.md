@@ -104,9 +104,15 @@ python scripts/evaluate.py --mode bedrock   # the real model, 60 paid calls
 | Planner | Cases passed | Wrong replacements | Replacement precision / recall |
 |---|---|---|---|
 | Offline keyword rules (baseline) | 30 / 60 | 15 | 0.40 / 0.50 |
-| Amazon Nova 2 Lite | not measured yet | | |
+| Amazon Nova 2 Lite | 47 / 60 | 8 | 0.71 / 1.00 |
 
-The score covers the planning step, not retrieval.
+The score covers the planning step, not retrieval. The Nova 2 Lite row is one run on 2026-12-27
+([full report](evals/nova-2-lite.json)). The model's instructions were changed after seeing its
+answers to these cases, so expect a lower score on new messages.
+
+Its main weakness is offering a replacement that nobody asked for: the app showed an Approve
+button in 15 of the 40 cases that should not have one, for example when a message restates a
+decision in the negative ("we will not switch"). Nothing is replaced without approval.
 
 ## Run with Amazon Bedrock
 
@@ -181,7 +187,7 @@ Interactive documentation is at `/docs`.
 
 ## Not done yet
 
-- The real model has not been scored on the evaluation set.
+- Amazon Nova 2 Lite often offers a replacement when none was wanted.
 - There are no user accounts. A workspace token lives in the browser, and whoever holds it can
   approve changes.
 - Anyone can create a workspace, so one visitor can use up the daily cap for everyone.

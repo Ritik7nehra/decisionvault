@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.ai import DeterministicAIService, parse_agent_plan
+from app.ai import AIServiceError, DeterministicAIService, parse_agent_plan
 
 
 def test_parse_agent_plan_accepts_fenced_json() -> None:
@@ -31,6 +31,41 @@ def test_parse_agent_plan_accepts_fenced_json() -> None:
     )
     assert plan.memory_action.store is True
     assert plan.memory_action.subject == "authentication"
+
+
+def test_parse_agent_plan_accepts_empty_fields_when_nothing_is_saved() -> None:
+    plan = parse_agent_plan(
+        '{"assistant_response": "This conflicts with M1.", "memory_action": {'
+        '"store": false, "memory_type": "none", "subject": null, "content": null, '
+        '"stance": null, "importance": 0, "confidence": 0.0, '
+        '"conflict_memory_ids": ["M1"], "supersedes_memory_ids": [], "rationale": null}}'
+    )
+    assert plan.memory_action.store is False
+    assert plan.memory_action.subject == ""
+    assert plan.memory_action.importance == 1
+    assert plan.memory_action.conflict_memory_ids == ["M1"]
+
+
+def test_parse_agent_plan_accepts_a_bare_none() -> None:
+    plan = parse_agent_plan(
+        '```json\n{"assistant_response": "No conflict.", "memory_action": {\n'
+        '"store": none,\n"memory_type": none,\n"conflict_memory_ids": []\n}}\n```'
+    )
+    assert plan.memory_action.store is False
+    assert plan.memory_action.memory_type == "none"
+
+
+def test_parse_agent_plan_saves_nothing_under_an_unknown_memory_type() -> None:
+    plan = parse_agent_plan(
+        '{"assistant_response": "Noted.", "memory_action": {"store": true, '
+        '"memory_type": "proposal", "content": "Maybe use API keys."}}'
+    )
+    assert plan.memory_action.memory_type == "none"
+
+
+def test_parse_agent_plan_still_requires_an_answer() -> None:
+    with pytest.raises(AIServiceError):
+        parse_agent_plan('{"memory_action": {"store": false}}')
 
 
 def test_deterministic_embedding_is_normalized_and_fixed_size() -> None:

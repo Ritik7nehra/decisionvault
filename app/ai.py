@@ -116,8 +116,10 @@ Memory rules:
   active retrieved memory on the same subject.
 - Use supersedes_memory_ids only when the user clearly commits to replacing an old decision,
   not when merely asking a hypothetical question.
-- A replacement is applied only after the user approves it. Describe it as proposed, never
-  as already done.
+- When the user does commit to a change, set store to true and write the new decision in
+  content, even though it conflicts with a memory. The application saves it as a proposal
+  and asks the user to approve it, so do not wait for approval before storing it. In
+  assistant_response, call the change proposed, not done.
 - Keep memory content self-contained and concise.
 - If a conflict exists, state it clearly in assistant_response and cite labels such as M1.
 
@@ -274,6 +276,41 @@ class DeterministicAIService(AIService):
         return AgentPlan(assistant_response=answer, memory_action=action)
 
 
+MEMORY_TYPES = ("decision", "constraint", "preference", "fact", "task", "none")
+STANCES = ("adopt", "reject", "neutral")
+
+
+def _tidy_memory_action(payload: Any) -> Any:
+    """Turn the ways a model says "nothing to save" into the schema's defaults.
+
+    Nova 2 Lite sends null for unused fields, an importance of 0, and now and then a
+    memory type of its own. An unknown type becomes "none", so nothing is written
+    under a label the model was not offered.
+    """
+    if not isinstance(payload, dict):
+        return payload
+    action = payload.get("memory_action")
+    if not isinstance(action, dict):
+        if action is None:
+            payload.pop("memory_action", None)
+        return payload
+
+    action = {key: value for key, value in action.items() if value is not None}
+    if isinstance(action.get("importance"), int | float):
+        action["importance"] = min(max(round(action["importance"]), 1), 5)
+    if isinstance(action.get("confidence"), int | float):
+        action["confidence"] = min(max(action["confidence"], 0.0), 1.0)
+    if action.get("memory_type", "none") not in MEMORY_TYPES:
+        action["memory_type"] = "none"
+    if action.get("stance", "neutral") not in STANCES:
+        action["stance"] = "neutral"
+    for key, limit in (("subject", 160), ("content", 2400), ("rationale", 500)):
+        if isinstance(action.get(key), str):
+            action[key] = action[key][:limit]
+    payload["memory_action"] = action
+    return payload
+
+
 def parse_agent_plan(raw_text: str) -> AgentPlan:
     """Parse a model response while tolerating fenced JSON around the object."""
 
@@ -285,8 +322,13 @@ def parse_agent_plan(raw_text: str) -> AgentPlan:
     end = text.rfind("}")
     if start < 0 or end < start:
         raise AIServiceError("Bedrock did not return a JSON object")
+    body = text[start : end + 1]
     try:
-        payload = json.loads(text[start : end + 1])
-        return AgentPlan.model_validate(payload)
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            # Nova 2 Lite sometimes writes a bare none where JSON needs null.
+            payload = json.loads(re.sub(r'("\w+"\s*:\s*)[Nn]one(?=\s*[,}])', r"\1null", body))
+        return AgentPlan.model_validate(_tidy_memory_action(payload))
     except Exception as exc:
         raise AIServiceError(f"Could not validate Bedrock agent plan: {exc}") from exc
