@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+import logging
+import time
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from mangum import Mangum
+
+from app.agent import DecisionAgent
+from app.ai import AIServiceError, BedrockAIService, DeterministicAIService
+from app.config import get_settings
+from app.db import (
+    ConversationNotFoundError,
+    Database,
+    DatabaseNotConfigured,
+    WorkspaceAuthenticationError,
+)
+from app.mcp_inspector import CockroachMCPInspector
+from app.models import (
+    ChatRequest,
+    ChatResponse,
+    CreateWorkspaceRequest,
+    CreateWorkspaceResponse,
+    HealthResponse,
+    ListMemoriesRequest,
+    MCPInspectResponse,
+    MemoryView,
+    NewConversationRequest,
+    NewConversationResponse,
+    PublicConfigResponse,
+)
+
+settings = get_settings()
+logging.basicConfig(
+    level=getattr(logging, settings.log_level, logging.INFO),
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+logger = logging.getLogger("decisionvault")
+
+app = FastAPI(
+    title=settings.app_name,
+    version="1.0.0",
+    description="An agentic project-decision memory system powered by CockroachDB and AWS.",
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Request-ID"],
+)
+
+database = Database(
+    database_url=settings.database_url,
+    embedding_dimension=settings.embedding_dimension,
+    pool_max_size=settings.db_pool_max_size,
+    transaction_retries=settings.db_transaction_retries,
+)
+if settings.ai_mode == "deterministic":
+    ai_service = DeterministicAIService(settings.embedding_dimension)
+else:
+    ai_service = BedrockAIService(
+        region=settings.aws_region,
+        model_id=settings.bedrock_chat_model_id,
+        embedding_model_id=settings.bedrock_embedding_model_id,
+        embedding_dimension=settings.embedding_dimension,
+    )
+agent = DecisionAgent(
+    database=database,
+    ai_service=ai_service,
+    history_limit=settings.conversation_history_limit,
+    memory_top_k=settings.memory_top_k,
+)
+mcp_inspector = CockroachMCPInspector(
+    url=settings.cockroach_mcp_url,
+    api_key=settings.cockroach_mcp_api_key,
+    cluster_id=settings.cockroach_cluster_id,
+    database=settings.cockroach_database,
+    enabled=settings.mcp_inspector_enabled,
+)
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID", str(uuid4()))
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    finally:
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        logger.info(
+            "request_id=%s method=%s path=%s latency_ms=%s",
+            request_id,
+            request.method,
+            request.url.path,
+            elapsed_ms,
+        )
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+        "base-uri 'none'; form-action 'self'"
+    )
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
+
+@app.exception_handler(WorkspaceAuthenticationError)
+async def workspace_auth_error(_: Request, exc: WorkspaceAuthenticationError):
+    return JSONResponse(status_code=403, content={"detail": str(exc), "code": "workspace_auth"})
+
+
+@app.exception_handler(ConversationNotFoundError)
+async def conversation_not_found(_: Request, exc: ConversationNotFoundError):
+    return JSONResponse(status_code=404, content={"detail": str(exc), "code": "conversation"})
+
+
+@app.exception_handler(DatabaseNotConfigured)
+async def database_config_error(_: Request, exc: DatabaseNotConfigured):
+    return JSONResponse(status_code=503, content={"detail": str(exc), "code": "database_config"})
+
+
+@app.exception_handler(AIServiceError)
+async def ai_service_error(_: Request, exc: AIServiceError):
+    logger.exception("AI service request failed")
+    return JSONResponse(
+        status_code=502,
+        content={
+            "detail": str(exc),
+            "code": "ai_service",
+            "hint": "Verify Bedrock model access, IAM permissions, and BEDROCK_REGION.",
+        },
+    )
+
+
+@app.get("/api/config", response_model=PublicConfigResponse)
+def public_config() -> PublicConfigResponse:
+    return PublicConfigResponse(
+        app_name=settings.app_name,
+        app_env=settings.app_env,
+        ai_mode=settings.ai_mode,
+        aws_region=settings.aws_region,
+        bedrock_chat_model_id=ai_service.model_id,
+        bedrock_embedding_model_id=ai_service.embedding_model_id,
+        embedding_dimension=settings.embedding_dimension,
+        database_configured=settings.database_configured,
+        mcp_configured=mcp_inspector.configured,
+        mcp_inspector_enabled=settings.mcp_inspector_enabled,
+    )
+
+
+@app.get("/api/health", response_model=HealthResponse)
+def health(deep: bool = False) -> HealthResponse:
+    database_details = None
+    status = "ok"
+    if deep and settings.database_configured:
+        try:
+            database_details = database.ping()
+        except Exception as exc:
+            status = "degraded"
+            database_details = {"error": exc.__class__.__name__}
+    elif not settings.database_configured:
+        status = "configuration_required"
+    return HealthResponse(
+        status=status,
+        database_configured=settings.database_configured,
+        ai_mode=settings.ai_mode,
+        mcp_configured=mcp_inspector.configured,
+        database=database_details,
+    )
+
+
+@app.post("/api/workspaces", response_model=CreateWorkspaceResponse, status_code=201)
+def create_workspace(payload: CreateWorkspaceRequest) -> CreateWorkspaceResponse:
+    result = database.create_workspace(payload.name)
+    return CreateWorkspaceResponse(
+        workspace_id=result["id"],
+        workspace_token=result["workspace_token"],
+        name=result["name"],
+        created_at=result["created_at"],
+    )
+
+
+@app.post("/api/conversations", response_model=NewConversationResponse, status_code=201)
+def create_conversation(payload: NewConversationRequest) -> NewConversationResponse:
+    result = database.create_conversation(
+        workspace_id=payload.workspace_id,
+        token=payload.workspace_token,
+        label=payload.label,
+    )
+    return NewConversationResponse(**result)
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+def chat(payload: ChatRequest) -> ChatResponse:
+    if len(payload.message) > settings.request_max_chars:
+        raise HTTPException(status_code=413, detail="Message is too long")
+    return agent.chat(
+        workspace_id=payload.workspace_id,
+        workspace_token=payload.workspace_token,
+        conversation_id=payload.conversation_id,
+        message=payload.message,
+    )
+
+
+@app.post("/api/memories/list", response_model=list[MemoryView])
+def list_memories(payload: ListMemoriesRequest) -> list[MemoryView]:
+    rows = database.list_memories(
+        workspace_id=payload.workspace_id,
+        token=payload.workspace_token,
+        limit=payload.limit,
+    )
+    return [MemoryView(**row) for row in rows]
+
+
+@app.get("/api/mcp/inspect", response_model=MCPInspectResponse)
+async def inspect_mcp() -> MCPInspectResponse:
+    return await mcp_inspector.inspect()
+
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+
+handler = Mangum(app, lifespan="off")

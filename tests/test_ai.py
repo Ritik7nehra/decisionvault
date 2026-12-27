@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import math
+from uuid import uuid4
+
+import pytest
+
+from app.ai import DeterministicAIService, parse_agent_plan
+
+
+def test_parse_agent_plan_accepts_fenced_json() -> None:
+    plan = parse_agent_plan(
+        """```json
+        {
+          "assistant_response": "Stored.",
+          "memory_action": {
+            "store": true,
+            "memory_type": "decision",
+            "subject": "authentication",
+            "content": "Use OAuth with PKCE.",
+            "stance": "adopt",
+            "importance": 4,
+            "confidence": 0.9,
+            "conflict_memory_ids": [],
+            "supersedes_memory_ids": [],
+            "rationale": "Durable architecture decision"
+          }
+        }
+        ```"""
+    )
+    assert plan.memory_action.store is True
+    assert plan.memory_action.subject == "authentication"
+
+
+def test_deterministic_embedding_is_normalized_and_fixed_size() -> None:
+    service = DeterministicAIService(256)
+    vector = service.embed("OAuth authentication with PKCE")
+    assert len(vector) == 256
+    norm = math.sqrt(sum(value * value for value in vector))
+    assert norm == pytest.approx(1.0)
+
+
+def test_deterministic_agent_flags_explicit_switch() -> None:
+    service = DeterministicAIService(256)
+    memory_id = uuid4()
+    plan = service.plan(
+        message="We are switching authentication to JWT-only and removing OAuth.",
+        history=[],
+        memories=[
+            {
+                "id": memory_id,
+                "label": "M1",
+                "subject": "authentication",
+                "content": "Use OAuth 2.1 with PKCE.",
+            }
+        ],
+    )
+    assert plan.memory_action.store is True
+    assert plan.memory_action.conflict_memory_ids == ["M1"]
+    assert plan.memory_action.supersedes_memory_ids == ["M1"]
+
+
+def test_agent_loop_retrieves_conflict_and_commits_supersession() -> None:
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from app.agent import DecisionAgent
+    from app.models import AgentPlan, MemoryAction
+
+    workspace_id = uuid4()
+    conversation_id = uuid4()
+    user_message_id = uuid4()
+    old_memory_id = uuid4()
+    new_memory_id = uuid4()
+    assistant_message_id = uuid4()
+    agent_run_id = uuid4()
+    now = datetime.now(timezone.utc)
+
+    class FakeDatabase:
+        committed_plan: dict | None = None
+
+        def prepare_turn(self, **_: object) -> SimpleNamespace:
+            return SimpleNamespace(
+                workspace_id=workspace_id,
+                conversation_id=conversation_id,
+                user_message_id=user_message_id,
+                history=[],
+            )
+
+        def search_memories(self, **_: object) -> list[dict]:
+            return [
+                {
+                    "id": old_memory_id,
+                    "memory_type": "decision",
+                    "subject": "authentication",
+                    "content": "Use OAuth 2.1 with PKCE; reject JWT-only authentication.",
+                    "stance": "adopt",
+                    "status": "active",
+                    "importance": 5,
+                    "confidence": 0.95,
+                    "created_at": now,
+                    "updated_at": now,
+                    "superseded_by_id": None,
+                    "similarity": 0.91,
+                }
+            ]
+
+        def commit_turn(self, **kwargs: object) -> dict:
+            self.committed_plan = kwargs["plan"]  # type: ignore[index]
+            assert kwargs["retrieved_memory_ids"] == [old_memory_id]
+            assert len(kwargs["memory_embedding"]) == 256  # type: ignore[arg-type]
+            return {
+                "assistant_message_id": assistant_message_id,
+                "agent_run_id": agent_run_id,
+                "new_memory_id": new_memory_id,
+                "superseded_memory_ids": [old_memory_id],
+            }
+
+        def record_failed_run(self, **_: object) -> None:
+            raise AssertionError("successful loop must not record a failed run")
+
+    class FakeAIService:
+        model_id = "fake-chat"
+        embedding_model_id = "fake-embedding"
+
+        def embed(self, _: str) -> list[float]:
+            return [0.0] * 255 + [1.0]
+
+        def plan(self, **_: object) -> AgentPlan:
+            return AgentPlan(
+                assistant_response="Conflict detected with M1; replacing the prior decision.",
+                memory_action=MemoryAction(
+                    store=True,
+                    memory_type="decision",
+                    subject="authentication",
+                    content="Use JWT-only authentication and remove OAuth.",
+                    stance="adopt",
+                    importance=5,
+                    confidence=0.9,
+                    conflict_memory_ids=["M1", "M99"],
+                    supersedes_memory_ids=["M1", "M99"],
+                    rationale="The user explicitly committed to a replacement.",
+                ),
+            )
+
+    database = FakeDatabase()
+    agent = DecisionAgent(
+        database=database,  # type: ignore[arg-type]
+        ai_service=FakeAIService(),  # type: ignore[arg-type]
+        history_limit=10,
+        memory_top_k=5,
+    )
+    result = agent.chat(
+        workspace_id=workspace_id,
+        workspace_token="token-with-sufficient-length",
+        conversation_id=None,
+        message="Switch to JWT-only and remove OAuth.",
+    )
+
+    assert result.conflict_detected is True
+    assert result.memory_write is not None
+    assert result.memory_write.superseded_memory_ids == [old_memory_id]
+    assert result.retrieved_memories[0].id == old_memory_id
+    assert database.committed_plan is not None
+    action = database.committed_plan["memory_action"]
+    assert action["conflict_memory_ids"] == [str(old_memory_id)]
+    assert action["supersedes_memory_ids"] == [str(old_memory_id)]

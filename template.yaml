@@ -1,0 +1,107 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: DecisionVault - CockroachDB agentic memory on AWS Lambda and Amazon Bedrock
+
+Parameters:
+  DatabaseUrl:
+    Type: String
+    NoEcho: true
+    Description: CockroachDB Cloud PostgreSQL connection string
+  CockroachMcpApiKey:
+    Type: String
+    NoEcho: true
+    Default: ''
+    Description: CockroachDB Cloud service-account API key for Managed MCP
+  CockroachClusterId:
+    Type: String
+    Default: ''
+    Description: CockroachDB Cloud cluster UUID used to scope Managed MCP
+  CockroachDatabase:
+    Type: String
+    Default: defaultdb
+  BedrockChatModelId:
+    Type: String
+    Default: amazon.nova-2-lite-v1:0
+  BedrockEmbeddingModelId:
+    Type: String
+    Default: amazon.titan-embed-text-v2:0
+  AwsRegionForBedrock:
+    Type: String
+    Default: us-east-1
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - x86_64
+    MemorySize: 1024
+    Timeout: 60
+    Tracing: Active
+    Environment:
+      Variables:
+        APP_ENV: production
+        AI_MODE: bedrock
+        DATABASE_URL: !Ref DatabaseUrl
+        BEDROCK_REGION: !Ref AwsRegionForBedrock
+        BEDROCK_CHAT_MODEL_ID: !Ref BedrockChatModelId
+        BEDROCK_EMBEDDING_MODEL_ID: !Ref BedrockEmbeddingModelId
+        EMBEDDING_DIMENSION: '256'
+        COCKROACH_MCP_URL: https://cockroachlabs.cloud/mcp
+        COCKROACH_MCP_API_KEY: !Ref CockroachMcpApiKey
+        COCKROACH_CLUSTER_ID: !Ref CockroachClusterId
+        COCKROACH_DATABASE: !Ref CockroachDatabase
+        MCP_INSPECTOR_ENABLED: 'true'
+        CORS_ORIGINS: '*'
+
+Resources:
+  DecisionVaultApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowHeaders:
+          - Content-Type
+          - X-Request-ID
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+
+  DecisionVaultFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: app.main.handler
+      Description: DecisionVault FastAPI agent with CockroachDB memory and Bedrock inference
+      Policies:
+        - AWSXRayDaemonWriteAccess
+        - Statement:
+            - Sid: InvokeDecisionVaultModels
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:${AwsRegionForBedrock}::foundation-model/${BedrockChatModelId}
+                - !Sub arn:${AWS::Partition}:bedrock:${AwsRegionForBedrock}::foundation-model/${BedrockEmbeddingModelId}
+      Events:
+        Root:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DecisionVaultApi
+            Path: /
+            Method: ANY
+        Proxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DecisionVaultApi
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  DemoUrl:
+    Description: Public DecisionVault demo URL
+    Value: !Sub https://${DecisionVaultApi}.execute-api.${AWS::Region}.amazonaws.com/
+  FunctionName:
+    Description: Lambda function name
+    Value: !Ref DecisionVaultFunction

@@ -660,3 +660,7 @@ The endpoint may evolve its input schema. `mcp_inspector.py` discovers each tool
 - Amazon Nova 2 Lite: <https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html>
 - Amazon Titan Text Embeddings V2: <https://docs.aws.amazon.com/bedrock/latest/userguide/titan-embedding-models.html>
 - AWS SAM: <https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/what-is-sam.html>
+
+## License
+
+Released under the [MIT License](LICENSE).

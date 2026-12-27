@@ -1,0 +1,42 @@
+digraph DecisionVault {
+  graph [
+    rankdir=LR,
+    bgcolor="transparent",
+    pad="0.35",
+    nodesep="0.55",
+    ranksep="0.75",
+    fontname="Arial"
+  ];
+  node [
+    shape=box,
+    style="rounded,filled",
+    color="#35566b",
+    fillcolor="#102b3a",
+    fontcolor="#f4f8fb",
+    fontname="Arial",
+    fontsize=11,
+    margin="0.18,0.12"
+  ];
+  edge [color="#6f9bb5", fontcolor="#b7cedb", fontname="Arial", fontsize=9, penwidth=1.4];
+
+  user [label="Browser UI\nFresh-session demo", fillcolor="#163e42", color="#55e2b7"];
+  api [label="FastAPI Agent\nAWS Lambda + API Gateway", fillcolor="#26394f", color="#7fc8ff"];
+  planner [label="Agent loop\nretrieve -> plan -> act -> persist", fillcolor="#203541"];
+  nova [label="Amazon Bedrock\nNova 2 Lite\nplanning + response", fillcolor="#4b3620", color="#ffc866"];
+  titan [label="Amazon Bedrock\nTitan Text Embeddings V2\nVECTOR(256)", fillcolor="#4b3620", color="#ffc866"];
+  crdb [label="CockroachDB Cloud\nmessages + state + memories\ntransactional system of record", fillcolor="#3b2428", color="#ff7d86"];
+  vector [label="Distributed Vector Index\n(workspace_id, embedding)\ncosine ANN retrieval", fillcolor="#1a3c33", color="#55e2b7"];
+  mcp [label="Cloud Managed MCP\nread-only cluster inspector\nschema + memory counts", fillcolor="#1a3444", color="#7fc8ff"];
+
+  user -> api [label="message / new session"];
+  api -> planner;
+  planner -> titan [label="embed query + memory"];
+  titan -> planner [label="256-d vectors"];
+  planner -> crdb [label="SQL transactions"];
+  crdb -> vector [dir=both, label="index + search"];
+  planner -> nova [label="retrieved context"];
+  nova -> planner [label="JSON action plan"];
+  api -> mcp [label="verify live cluster"];
+  mcp -> crdb [label="tables / schema / counts"];
+  api -> user [label="answer + memory trace"];
+}
