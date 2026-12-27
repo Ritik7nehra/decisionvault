@@ -25,7 +25,7 @@ digraph DecisionVault {
   nova [label="Amazon Bedrock\nNova 2 Lite\nplanning + response", fillcolor="#4b3620", color="#ffc866"];
   titan [label="Amazon Bedrock\nTitan Text Embeddings V2\nVECTOR(256)", fillcolor="#4b3620", color="#ffc866"];
   crdb [label="CockroachDB Cloud\nmessages + state + memories\ntransactional system of record", fillcolor="#3b2428", color="#ff7d86"];
-  vector [label="Distributed Vector Index\n(workspace_id, embedding)\ncosine ANN retrieval", fillcolor="#1a3c33", color="#55e2b7"];
+  vector [label="Distributed Vector Index\n(workspace_id, status)\ncosine ANN retrieval", fillcolor="#1a3c33", color="#55e2b7"];
   mcp [label="Cloud Managed MCP\nread-only cluster inspector\nschema + memory counts", fillcolor="#1a3444", color="#7fc8ff"];
 
   user -> api [label="message / new session"];

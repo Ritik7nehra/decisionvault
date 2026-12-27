@@ -1,0 +1,46 @@
+# Comments on a pull request whose title or description contradicts a recorded decision.
+#
+# Setup: copy to .github/workflows/, copy scripts/check_change.py to the same repository,
+# and add the three DECISIONVAULT_* repository secrets. The workspace token can also write
+# memory, so treat it like any other credential.
+name: DecisionVault check
+
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  check:
+    # Pull requests from forks get no secrets.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      # Run the script from the base branch, so a pull request cannot change the code
+      # that receives the secrets.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Compare with recorded decisions
+        env:
+          DECISIONVAULT_URL: ${{ secrets.DECISIONVAULT_URL }}
+          DECISIONVAULT_WORKSPACE_ID: ${{ secrets.DECISIONVAULT_WORKSPACE_ID }}
+          DECISIONVAULT_WORKSPACE_TOKEN: ${{ secrets.DECISIONVAULT_WORKSPACE_TOKEN }}
+          # Passed through the environment, never pasted into the shell command.
+          CHANGE_TITLE: ${{ github.event.pull_request.title }}
+          CHANGE_BODY: ${{ github.event.pull_request.body }}
+        run: python3 scripts/check_change.py > report.md
+
+      - name: Comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -s report.md ]; then
+            gh pr comment "$NUMBER" --repo "$GITHUB_REPOSITORY" \
+              --body-file report.md --edit-last --create-if-none
+          fi

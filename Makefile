@@ -1,4 +1,4 @@
-.PHONY: setup migrate run test lint format verify-bedrock verify-mcp smoke package-check sam-build sam-deploy
+.PHONY: setup migrate run test lint format verify-bedrock verify-mcp smoke sam-build sam-deploy
 
 setup:
 	python -m venv .venv
@@ -27,9 +27,6 @@ verify-mcp:
 
 smoke:
 	python scripts/smoke_test.py
-
-package-check:
-	python scripts/package_check.py
 
 sam-build:
 	sam build --use-container

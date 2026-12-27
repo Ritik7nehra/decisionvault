@@ -116,6 +116,8 @@ Memory rules:
   active retrieved memory on the same subject.
 - Use supersedes_memory_ids only when the user clearly commits to replacing an old decision,
   not when merely asking a hypothetical question.
+- A replacement is applied only after the user approves it. Describe it as proposed, never
+  as already done.
 - Keep memory content self-contained and concise.
 - If a conflict exists, state it clearly in assistant_response and cite labels such as M1.
 
@@ -176,7 +178,7 @@ Return exactly one JSON object and no markdown. It must match this shape:
 
 
 class DeterministicAIService(AIService):
-    """Offline mode for tests and UI development. Do not use it in the submitted demo."""
+    """Keyword rules that stand in for the models in tests and offline UI work."""
 
     def __init__(self, embedding_dimension: int) -> None:
         self.model_id = "deterministic-local-dev"
@@ -251,7 +253,7 @@ class DeterministicAIService(AIService):
                 f"{subject} decision that this message would replace."
             )
             if should_store:
-                answer += " I will store the new decision and mark the prior one superseded."
+                answer += " I have proposed the change; approve it to replace the prior one."
         elif should_store:
             answer = f"I stored this as durable {subject} memory for future sessions."
         else:

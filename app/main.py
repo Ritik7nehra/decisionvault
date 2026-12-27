@@ -18,6 +18,9 @@ from app.db import (
     ConversationNotFoundError,
     Database,
     DatabaseNotConfigured,
+    MemoryConflictError,
+    MemoryNotFoundError,
+    RateLimitError,
     WorkspaceAuthenticationError,
 )
 from app.mcp_inspector import CockroachMCPInspector
@@ -33,6 +36,8 @@ from app.models import (
     NewConversationRequest,
     NewConversationResponse,
     PublicConfigResponse,
+    ResolveMemoryRequest,
+    ResolveMemoryResponse,
 )
 
 settings = get_settings()
@@ -60,6 +65,8 @@ database = Database(
     embedding_dimension=settings.embedding_dimension,
     pool_max_size=settings.db_pool_max_size,
     transaction_retries=settings.db_transaction_retries,
+    chat_limit_per_workspace_hourly=settings.chat_limit_per_workspace_hourly,
+    chat_limit_daily=settings.chat_limit_daily,
 )
 if settings.ai_mode == "deterministic":
     ai_service = DeterministicAIService(settings.embedding_dimension)
@@ -129,15 +136,30 @@ async def database_config_error(_: Request, exc: DatabaseNotConfigured):
     return JSONResponse(status_code=503, content={"detail": str(exc), "code": "database_config"})
 
 
+@app.exception_handler(MemoryConflictError)
+async def memory_conflict(_: Request, exc: MemoryConflictError):
+    return JSONResponse(status_code=409, content={"detail": str(exc), "code": "memory_conflict"})
+
+
+@app.exception_handler(MemoryNotFoundError)
+async def memory_not_found(_: Request, exc: MemoryNotFoundError):
+    return JSONResponse(status_code=404, content={"detail": str(exc), "code": "memory"})
+
+
+@app.exception_handler(RateLimitError)
+async def rate_limited(_: Request, exc: RateLimitError):
+    return JSONResponse(status_code=429, content={"detail": str(exc), "code": "rate_limit"})
+
+
 @app.exception_handler(AIServiceError)
 async def ai_service_error(_: Request, exc: AIServiceError):
-    logger.exception("AI service request failed")
+    # Provider errors can name the AWS account and role, so they stay in the server log.
+    logger.error("AI service request failed", exc_info=exc)
     return JSONResponse(
         status_code=502,
         content={
-            "detail": str(exc),
+            "detail": "The AI service could not complete this request. Try again shortly.",
             "code": "ai_service",
-            "hint": "Verify Bedrock model access, IAM permissions, and BEDROCK_REGION.",
         },
     )
 
@@ -209,6 +231,7 @@ def chat(payload: ChatRequest) -> ChatResponse:
         workspace_token=payload.workspace_token,
         conversation_id=payload.conversation_id,
         message=payload.message,
+        record_memory=payload.record_memory,
     )
 
 
@@ -220,6 +243,17 @@ def list_memories(payload: ListMemoriesRequest) -> list[MemoryView]:
         limit=payload.limit,
     )
     return [MemoryView(**row) for row in rows]
+
+
+@app.post("/api/memories/resolve", response_model=ResolveMemoryResponse)
+def resolve_memory(payload: ResolveMemoryRequest) -> ResolveMemoryResponse:
+    result = database.resolve_proposal(
+        workspace_id=payload.workspace_id,
+        token=payload.workspace_token,
+        memory_id=payload.memory_id,
+        approve=payload.approve,
+    )
+    return ResolveMemoryResponse(**result)
 
 
 @app.get("/api/mcp/inspect", response_model=MCPInspectResponse)

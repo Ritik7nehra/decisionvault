@@ -37,7 +37,8 @@ class CockroachMCPInspector:
             return MCPInspectResponse(
                 configured=False,
                 errors=[
-                    "Managed MCP is not configured. Set COCKROACH_MCP_API_KEY and "
+                    "Managed MCP inspector is off or not configured. It needs "
+                    "MCP_INSPECTOR_ENABLED=true, COCKROACH_MCP_API_KEY and "
                     "COCKROACH_CLUSTER_ID."
                 ],
             )

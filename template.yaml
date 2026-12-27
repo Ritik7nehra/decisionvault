@@ -21,13 +21,25 @@ Parameters:
     Default: defaultdb
   BedrockChatModelId:
     Type: String
+    Default: us.amazon.nova-2-lite-v1:0
+    Description: US cross-Region inference profile used for chat
+  BedrockChatFoundationModelId:
+    Type: String
     Default: amazon.nova-2-lite-v1:0
+    Description: Foundation model behind the chat inference profile
   BedrockEmbeddingModelId:
     Type: String
     Default: amazon.titan-embed-text-v2:0
   AwsRegionForBedrock:
     Type: String
     Default: us-east-1
+    AllowedValues: [us-east-1, us-east-2, us-west-1, us-west-2]
+    Description: Source Region for the US inference profile
+  EnableMcpInspector:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Exposes database names, table names and memory counts to every visitor
 
 Globals:
   Function:
@@ -50,13 +62,20 @@ Globals:
         COCKROACH_MCP_API_KEY: !Ref CockroachMcpApiKey
         COCKROACH_CLUSTER_ID: !Ref CockroachClusterId
         COCKROACH_DATABASE: !Ref CockroachDatabase
-        MCP_INSPECTOR_ENABLED: 'true'
+        MCP_INSPECTOR_ENABLED: !Ref EnableMcpInspector
         CORS_ORIGINS: '*'
+        CHAT_LIMIT_PER_WORKSPACE_HOURLY: '30'
+        CHAT_LIMIT_DAILY: '500'
 
 Resources:
   DecisionVaultApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      # Caps the request rate across all visitors. Model spend is capped separately
+      # by CHAT_LIMIT_DAILY in the application.
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 10
+        ThrottlingBurstLimit: 20
       CorsConfiguration:
         AllowOrigins:
           - '*'
@@ -77,12 +96,30 @@ Resources:
       Policies:
         - AWSXRayDaemonWriteAccess
         - Statement:
-            - Sid: InvokeDecisionVaultModels
+            - Sid: InvokeChatInferenceProfile
               Effect: Allow
               Action:
                 - bedrock:InvokeModel
               Resource:
-                - !Sub arn:${AWS::Partition}:bedrock:${AwsRegionForBedrock}::foundation-model/${BedrockChatModelId}
+                - !Sub arn:${AWS::Partition}:bedrock:${AwsRegionForBedrock}:${AWS::AccountId}:inference-profile/${BedrockChatModelId}
+            # A cross-Region profile may run the model in any of its destination Regions.
+            - Sid: InvokeChatModelThroughProfile
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:us-east-1::foundation-model/${BedrockChatFoundationModelId}
+                - !Sub arn:${AWS::Partition}:bedrock:us-east-2::foundation-model/${BedrockChatFoundationModelId}
+                - !Sub arn:${AWS::Partition}:bedrock:us-west-1::foundation-model/${BedrockChatFoundationModelId}
+                - !Sub arn:${AWS::Partition}:bedrock:us-west-2::foundation-model/${BedrockChatFoundationModelId}
+              Condition:
+                StringLike:
+                  bedrock:InferenceProfileArn: !Sub arn:${AWS::Partition}:bedrock:${AwsRegionForBedrock}:${AWS::AccountId}:inference-profile/${BedrockChatModelId}
+            - Sid: InvokeEmbeddingModel
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
                 - !Sub arn:${AWS::Partition}:bedrock:${AwsRegionForBedrock}::foundation-model/${BedrockEmbeddingModelId}
       Events:
         Root:

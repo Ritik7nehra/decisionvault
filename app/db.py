@@ -27,12 +27,47 @@ class ConversationNotFoundError(LookupError):
     pass
 
 
+class MemoryConflictError(RuntimeError):
+    """The memory being resolved or replaced has changed since it was read."""
+
+
+class MemoryNotFoundError(LookupError):
+    pass
+
+
+class RateLimitError(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class TurnContext:
     workspace_id: UUID
     conversation_id: UUID
     user_message_id: UUID
     history: list[dict[str, str]]
+
+
+def memory_search_sql(dimension: int) -> str:
+    """Workspace-scoped cosine search over active memories."""
+    return f"""
+        SELECT
+            id,
+            memory_type,
+            subject,
+            content,
+            stance,
+            status,
+            importance,
+            confidence,
+            created_at,
+            updated_at,
+            superseded_by_id,
+            1 - (embedding <=> %s::VECTOR({dimension})) AS similarity
+        FROM memories
+        WHERE workspace_id = %s AND status = 'active'
+        ORDER BY embedding <=> %s::VECTOR({dimension})
+        LIMIT %s
+    """
 
 
 class Database:
@@ -44,11 +79,15 @@ class Database:
         embedding_dimension: int,
         pool_max_size: int = 4,
         transaction_retries: int = 4,
+        chat_limit_per_workspace_hourly: int = 30,
+        chat_limit_daily: int = 500,
     ) -> None:
         self.database_url = database_url.strip()
         self.embedding_dimension = embedding_dimension
         self.pool_max_size = pool_max_size
         self.transaction_retries = transaction_retries
+        self.chat_limit_per_workspace_hourly = chat_limit_per_workspace_hourly
+        self.chat_limit_daily = chat_limit_daily
         self._pool: ConnectionPool | None = None
 
     def _get_pool(self) -> ConnectionPool:
@@ -76,9 +115,8 @@ class Database:
         last_error: Exception | None = None
         for attempt in range(self.transaction_retries):
             try:
-                with self._get_pool().connection() as conn:
-                    with conn.transaction():
-                        return operation(conn)
+                with self._get_pool().connection() as conn, conn.transaction():
+                    return operation(conn)
             except SerializationFailure as exc:
                 last_error = exc
                 if attempt + 1 >= self.transaction_retries:
@@ -148,6 +186,35 @@ class Database:
 
         return self._run_transaction(operation)
 
+    def _enforce_chat_limits(self, workspace_id: UUID, token: str) -> None:
+        """Reject a turn before any model call once a usage cap is reached.
+
+        This runs outside the write transaction so that concurrent turns do not all
+        contend on the same rows. Simultaneous requests can therefore overshoot a cap
+        by at most the number in flight.
+        """
+        with self._get_pool().connection() as conn:
+            self._verify_workspace(conn, workspace_id, token)
+            row = conn.execute(
+                """
+                SELECT
+                    count(*) AS daily,
+                    count(*) FILTER (
+                        WHERE c.workspace_id = %s
+                          AND m.created_at > now() - INTERVAL '1 hour'
+                    ) AS workspace_hourly
+                FROM messages AS m
+                JOIN conversations AS c ON c.id = m.conversation_id
+                WHERE m.role = 'user' AND m.created_at > now() - INTERVAL '24 hours'
+                """,
+                (workspace_id,),
+            ).fetchone()
+        assert row is not None
+        if row["workspace_hourly"] >= self.chat_limit_per_workspace_hourly:
+            raise RateLimitError("This workspace reached its hourly message limit.")
+        if row["daily"] >= self.chat_limit_daily:
+            raise RateLimitError("This demo reached its daily message limit.")
+
     def prepare_turn(
         self,
         workspace_id: UUID,
@@ -156,6 +223,7 @@ class Database:
         message: str,
         history_limit: int,
     ) -> TurnContext:
+        self._enforce_chat_limits(workspace_id, token)
         user_message_id = uuid4()
 
         def operation(conn: Connection[Any]) -> TurnContext:
@@ -228,25 +296,7 @@ class Database:
         with self._get_pool().connection() as conn:
             self._verify_workspace(conn, workspace_id, token)
             rows = conn.execute(
-                f"""
-                SELECT
-                    id,
-                    memory_type,
-                    subject,
-                    content,
-                    stance,
-                    status,
-                    importance,
-                    confidence,
-                    created_at,
-                    updated_at,
-                    superseded_by_id,
-                    1 - (embedding <=> %s::VECTOR({dimension})) AS similarity
-                FROM memories
-                WHERE workspace_id = %s AND status = 'active'
-                ORDER BY embedding <=> %s::VECTOR({dimension})
-                LIMIT %s
-                """,
+                memory_search_sql(dimension),
                 (vector, workspace_id, vector, limit),
             ).fetchall()
         return [dict(row) for row in rows]
@@ -269,7 +319,8 @@ class Database:
                     confidence,
                     created_at,
                     updated_at,
-                    superseded_by_id
+                    superseded_by_id,
+                    metadata->'replaces' AS replaces_memory_ids
                 FROM memories
                 WHERE workspace_id = %s
                 ORDER BY created_at DESC, id DESC
@@ -277,7 +328,9 @@ class Database:
                 """,
                 (workspace_id, limit),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [
+            {**row, "replaces_memory_ids": row["replaces_memory_ids"] or []} for row in rows
+        ]
 
     def commit_turn(
         self,
@@ -297,9 +350,17 @@ class Database:
         memory_action = plan["memory_action"]
         should_store = bool(memory_action.get("store"))
         new_memory_id = uuid4() if should_store else None
-        supersede_ids = [
-            UUID(str(value)) for value in memory_action.get("supersedes_memory_ids", [])
+        # Anything that contradicts an active decision waits for a person to approve it,
+        # whether or not the model judged that the user had committed to the change.
+        affected = memory_action.get("supersedes_memory_ids") or memory_action.get(
+            "conflict_memory_ids", []
+        )
+        pending_ids = [
+            memory_id
+            for memory_id in (UUID(str(value)) for value in affected)
+            if should_store and memory_id in retrieved_memory_ids
         ]
+        new_status = "proposed" if pending_ids else "active"
 
         if should_store and memory_embedding is None:
             raise ValueError("memory_embedding is required when storing a memory")
@@ -344,11 +405,12 @@ class Database:
                         stance,
                         importance,
                         confidence,
+                        status,
                         embedding,
                         metadata
                     )
                     VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                         %s::VECTOR({self.embedding_dimension}), %s
                     )
                     """,
@@ -362,6 +424,7 @@ class Database:
                         memory_action["stance"],
                         memory_action["importance"],
                         memory_action["confidence"],
+                        new_status,
                         vector,
                         Jsonb(
                             {
@@ -369,31 +432,11 @@ class Database:
                                 "conflict_memory_ids": memory_action.get(
                                     "conflict_memory_ids", []
                                 ),
+                                "replaces": [str(value) for value in pending_ids],
                             }
                         ),
                     ),
                 )
-
-                valid_supersede_ids = [
-                    memory_id for memory_id in supersede_ids if memory_id in retrieved_memory_ids
-                ]
-                updated_supersede_ids: list[UUID] = []
-                if valid_supersede_ids:
-                    updated_rows = conn.execute(
-                        """
-                        UPDATE memories
-                        SET status = 'superseded',
-                            superseded_by_id = %s,
-                            updated_at = now()
-                        WHERE workspace_id = %s
-                          AND id = ANY(%s::UUID[])
-                          AND status = 'active'
-                        RETURNING id
-                        """,
-                        (new_memory_id, turn.workspace_id, valid_supersede_ids),
-                    ).fetchall()
-                    updated_supersede_ids = [row["id"] for row in updated_rows]
-                supersede_ids[:] = updated_supersede_ids
 
             conn.execute(
                 """
@@ -428,7 +471,70 @@ class Database:
                 "assistant_message_id": assistant_message_id,
                 "agent_run_id": agent_run_id,
                 "new_memory_id": new_memory_id,
-                "superseded_memory_ids": list(supersede_ids),
+                "pending_replacement_ids": pending_ids,
+            }
+
+        return self._run_transaction(operation)
+
+    def resolve_proposal(
+        self, workspace_id: UUID, token: str, memory_id: UUID, approve: bool
+    ) -> dict[str, Any]:
+        """Apply or discard a change that is waiting for a person."""
+
+        def operation(conn: Connection[Any]) -> dict[str, Any]:
+            self._verify_workspace(conn, workspace_id, token)
+            row = conn.execute(
+                """
+                SELECT status, metadata
+                FROM memories
+                WHERE id = %s AND workspace_id = %s
+                FOR UPDATE
+                """,
+                (memory_id, workspace_id),
+            ).fetchone()
+            if row is None:
+                raise MemoryNotFoundError("Memory not found in this workspace")
+            if row["status"] != "proposed":
+                raise MemoryConflictError(f"This proposal is already {row['status']}.")
+
+            superseded_ids: list[UUID] = []
+            if approve:
+                replaces = {UUID(value) for value in row["metadata"].get("replaces", [])}
+                updated_rows = conn.execute(
+                    """
+                    UPDATE memories
+                    SET status = 'superseded',
+                        superseded_by_id = %s,
+                        updated_at = now()
+                    WHERE workspace_id = %s
+                      AND id = ANY(%s::UUID[])
+                      AND status = 'active'
+                    RETURNING id
+                    """,
+                    (memory_id, workspace_id, list(replaces)),
+                ).fetchall()
+                superseded_ids = [updated["id"] for updated in updated_rows]
+                # Fewer rows means another proposal got there first. Raising rolls
+                # everything back, so two replacements cannot both become active.
+                if len(superseded_ids) != len(replaces):
+                    raise MemoryConflictError(
+                        "The decision this would replace has since changed. "
+                        "Reject this proposal and send your message again."
+                    )
+
+            status = "active" if approve else "rejected"
+            conn.execute(
+                """
+                UPDATE memories
+                SET status = %s, updated_at = now()
+                WHERE id = %s AND workspace_id = %s
+                """,
+                (status, memory_id, workspace_id),
+            )
+            return {
+                "memory_id": memory_id,
+                "status": status,
+                "superseded_memory_ids": superseded_ids,
             }
 
         return self._run_transaction(operation)

@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-from app.ai import BedrockAIService
-from app.config import get_settings
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make `app` importable
+
+from app.ai import BedrockAIService  # noqa: E402
+from app.config import get_settings  # noqa: E402
 
 
 def main() -> None:

@@ -16,7 +16,7 @@ class DecisionAgent:
     def __init__(
         self,
         *,
-        database: "Database",
+        database: Database,
         ai_service: AIService,
         history_limit: int,
         memory_top_k: int,
@@ -33,6 +33,7 @@ class DecisionAgent:
         workspace_token: str,
         conversation_id: UUID | None,
         message: str,
+        record_memory: bool = True,
     ) -> ChatResponse:
         started = time.perf_counter()
         turn = self.database.prepare_turn(
@@ -63,6 +64,9 @@ class DecisionAgent:
                 memories=memories,
             )
             plan = self._normalize_plan(raw_plan, memories, message)
+            if not record_memory:
+                plan.memory_action.store = False
+                plan.memory_action.supersedes_memory_ids = []
             memory_embedding = None
             if plan.memory_action.store:
                 memory_embedding = self.ai_service.embed(plan.memory_action.content)
@@ -122,29 +126,33 @@ class DecisionAgent:
                 content=plan.memory_action.content,
                 stance=plan.memory_action.stance,
                 importance=plan.memory_action.importance,
-                superseded_memory_ids=commit["superseded_memory_ids"],
+                status="proposed" if commit["pending_replacement_ids"] else "active",
+                replaces_memory_ids=commit["pending_replacement_ids"],
             )
 
         actions = [
             f"Retrieved {len(memories)} active memories with CockroachDB vector search."
         ]
         if plan.memory_action.conflict_memory_ids:
+            labels = [
+                str(memory["label"])
+                for memory in memories
+                if str(memory["id"]) in plan.memory_action.conflict_memory_ids
+            ]
+            actions.append("Detected a conflict with " + ", ".join(labels) + ".")
+        if not record_memory:
+            actions.append("Checked only. No memory was written.")
+        elif memory_write is None:
+            actions.append("No durable memory write was needed for this turn.")
+        elif memory_write.status == "proposed":
             actions.append(
-                "Detected a conflict with "
-                + ", ".join(plan.memory_action.conflict_memory_ids)
-                + "."
+                f"Proposed a change to {len(memory_write.replaces_memory_ids)} earlier "
+                "record(s). Nothing is replaced until you approve it in the ledger."
             )
-        if memory_write is not None:
+        else:
             actions.append(
                 f"Stored a durable {memory_write.memory_type} memory in CockroachDB."
             )
-            if memory_write.superseded_memory_ids:
-                actions.append(
-                    f"Marked {len(memory_write.superseded_memory_ids)} prior memory record(s) "
-                    "as superseded in the same transaction."
-                )
-        else:
-            actions.append("No durable memory write was needed for this turn.")
 
         return ChatResponse(
             conversation_id=turn.conversation_id,
@@ -152,6 +160,7 @@ class DecisionAgent:
             assistant_message_id=commit["assistant_message_id"],
             answer=plan.assistant_response,
             conflict_detected=bool(plan.memory_action.conflict_memory_ids),
+            conflicting_memory_ids=plan.memory_action.conflict_memory_ids,
             retrieved_memories=retrieved_views,
             memory_write=memory_write,
             actions=actions,

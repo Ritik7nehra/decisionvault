@@ -128,7 +128,7 @@
 <title>vector</title>
 <path fill="#1a3c33" stroke="#55e2b7" d="M1328,-62.93C1328,-62.93 1193,-62.93 1193,-62.93 1187,-62.93 1181,-56.93 1181,-50.93 1181,-50.93 1181,-20.93 1181,-20.93 1181,-14.93 1187,-8.93 1193,-8.93 1193,-8.93 1328,-8.93 1328,-8.93 1334,-8.93 1340,-14.93 1340,-20.93 1340,-20.93 1340,-50.93 1340,-50.93 1340,-56.93 1334,-62.93 1328,-62.93"/>
 <text text-anchor="middle" x="1260.5" y="-45.13" font-family="Arial" font-size="11.00" fill="#f4f8fb">Distributed Vector Index</text>
-<text text-anchor="middle" x="1260.5" y="-33.13" font-family="Arial" font-size="11.00" fill="#f4f8fb">(workspace_id, embedding)</text>
+<text text-anchor="middle" x="1260.5" y="-33.13" font-family="Arial" font-size="11.00" fill="#f4f8fb">(workspace_id, status)</text>
 <text text-anchor="middle" x="1260.5" y="-21.13" font-family="Arial" font-size="11.00" fill="#f4f8fb">cosine ANN retrieval</text>
 </g>
 <!-- crdb&#45;&gt;vector -->

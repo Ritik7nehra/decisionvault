@@ -5,9 +5,37 @@ import os
 import sys
 from pathlib import Path
 
-import psycopg
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))  # make `app` importable when run as a script
 
-from app.config import get_settings
+import psycopg  # noqa: E402
+
+from app.config import get_settings  # noqa: E402
+
+
+def load_statements(embedding_dimension: int) -> list[str]:
+    statements: list[str] = []
+    for path in sorted((ROOT / "migrations").glob("*.sql")):
+        sql = path.read_text(encoding="utf-8").replace(
+            "{{EMBEDDING_DIMENSION}}", str(embedding_dimension)
+        )
+        statements.extend(
+            statement.strip()
+            for statement in sql.split("-- statement-break")
+            if statement.strip()
+        )
+    return statements
+
+
+def apply_migrations(conn: psycopg.Connection, embedding_dimension: int) -> None:
+    """Run every migration in order. The connection must be in autocommit mode."""
+    statements = load_statements(embedding_dimension)
+    for index, statement in enumerate(statements, start=1):
+        code = " ".join(
+            line.strip() for line in statement.splitlines() if not line.startswith("--")
+        )
+        print(f"[{index}/{len(statements)}] {code.strip()[:90]}...")
+        conn.execute(statement)
 
 
 def main() -> int:
@@ -15,16 +43,6 @@ def main() -> int:
     if not settings.database_url:
         print("ERROR: DATABASE_URL is not configured.", file=sys.stderr)
         return 2
-
-    migration_path = Path(__file__).resolve().parents[1] / "migrations" / "001_init.sql"
-    sql = migration_path.read_text(encoding="utf-8").replace(
-        "{{EMBEDDING_DIMENSION}}", str(settings.embedding_dimension)
-    )
-    statements = [
-        statement.strip()
-        for statement in sql.split("-- statement-break")
-        if statement.strip()
-    ]
 
     try_enable = os.getenv("TRY_ENABLE_VECTOR_INDEX", "true").lower() in {"1", "true", "yes"}
     with psycopg.connect(settings.database_url, autocommit=True) as conn:
@@ -38,10 +56,7 @@ def main() -> int:
                     f"may already have vector indexing enabled. ({exc.__class__.__name__})"
                 )
 
-        for index, statement in enumerate(statements, start=1):
-            preview = " ".join(statement.split())[:90]
-            print(f"[{index}/{len(statements)}] {preview}...")
-            conn.execute(statement)
+        apply_migrations(conn, settings.embedding_dimension)
 
         rows = conn.execute(
             """

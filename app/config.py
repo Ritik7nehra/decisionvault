@@ -23,7 +23,7 @@ class Settings(BaseSettings):
         default="us-east-1",
         validation_alias=AliasChoices("BEDROCK_REGION", "AWS_REGION"),
     )
-    bedrock_chat_model_id: str = "amazon.nova-2-lite-v1:0"
+    bedrock_chat_model_id: str = "us.amazon.nova-2-lite-v1:0"
     bedrock_embedding_model_id: str = "amazon.titan-embed-text-v2:0"
     embedding_dimension: int = Field(default=256, ge=32, le=4096)
     memory_top_k: int = Field(default=5, ge=1, le=12)
@@ -33,7 +33,12 @@ class Settings(BaseSettings):
     cockroach_mcp_api_key: str = ""
     cockroach_cluster_id: str = ""
     cockroach_database: str = "defaultdb"
-    mcp_inspector_enabled: bool = True
+    # Off by default: the endpoint has no authentication and reports cluster metadata.
+    mcp_inspector_enabled: bool = False
+
+    # Each chat turn costs a model call, so both caps bound spend on a public demo.
+    chat_limit_per_workspace_hourly: int = Field(default=30, ge=1)
+    chat_limit_daily: int = Field(default=500, ge=1)
 
     cors_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
     request_max_chars: int = Field(default=6000, ge=500, le=50000)

@@ -108,7 +108,7 @@ function addMessage(role, text, options = {}) {
   return wrapper;
 }
 
-function memoryCard(memory) {
+function memoryCard(memory, byId = new Map()) {
   const card = document.createElement("article");
   card.className = `memory-card ${memory.status}`;
 
@@ -136,7 +136,48 @@ function memoryCard(memory) {
   footer.append(stance, date);
 
   card.append(head, title, content, footer);
+  if (memory.status === "proposed") card.append(...proposalControls(memory, byId));
   return card;
+}
+
+function proposalControls(memory, byId) {
+  const replaced = document.createElement("p");
+  replaced.className = "memory-replaces";
+  replaced.textContent = memory.replaces_memory_ids
+    .map((id) => `Would replace: ${byId.get(id)?.content || id.slice(0, 8)}`)
+    .join(" ");
+
+  const actions = document.createElement("div");
+  actions.className = "memory-actions";
+  [["Approve replacement", true, "primary"], ["Keep current decision", false, "secondary"]]
+    .forEach(([label, approve, style]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `button ${style}`;
+      button.textContent = label;
+      button.addEventListener("click", () => resolveProposal(memory.id, approve, actions));
+      actions.appendChild(button);
+    });
+  return [replaced, actions];
+}
+
+async function resolveProposal(memoryId, approve, actions) {
+  actions.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+  try {
+    await fetchJson("/api/memories/resolve", {
+      method: "POST",
+      body: JSON.stringify({
+        workspace_id: state.workspaceId,
+        workspace_token: state.workspaceToken,
+        memory_id: memoryId,
+        approve,
+      }),
+    });
+    showToast(approve ? "Replacement applied." : "Current decision kept.");
+  } catch (error) {
+    showToast(error.message, true);
+  }
+  await refreshMemories();
 }
 
 async function refreshMemories() {
@@ -158,7 +199,8 @@ async function refreshMemories() {
       memoryList.appendChild(p);
       return;
     }
-    memoriesData.forEach((memory) => memoryList.appendChild(memoryCard(memory)));
+    const byId = new Map(memoriesData.map((memory) => [memory.id, memory]));
+    memoriesData.forEach((memory) => memoryList.appendChild(memoryCard(memory, byId)));
   } catch (error) {
     const p = document.createElement("p");
     p.className = "muted";
@@ -289,7 +331,7 @@ async function loadConfig() {
     const statuses = [
       [state.config.database_configured, "CockroachDB SQL"],
       [state.config.ai_mode === "bedrock", `Bedrock · ${state.config.aws_region}`],
-      [state.config.mcp_configured, "Managed MCP"],
+      ...(state.config.mcp_inspector_enabled ? [[state.config.mcp_configured, "Managed MCP"]] : []),
       [true, `VECTOR(${state.config.embedding_dimension})`],
     ];
     statuses.forEach(([ok, label]) => {
@@ -298,8 +340,11 @@ async function loadConfig() {
       pill.textContent = `${ok ? "●" : "○"} ${label}`;
       row.appendChild(pill);
     });
+    if (!state.config.mcp_inspector_enabled) {
+      document.querySelector(".mcp-card").hidden = true;
+    }
     if (state.config.ai_mode !== "bedrock") {
-      el("composerHint").textContent = "Local deterministic mode: switch AI_MODE=bedrock before recording the submission.";
+      el("composerHint").textContent = "Offline keyword rules are active. Set AI_MODE=bedrock to use the models.";
     }
   } catch (error) {
     showToast(`Could not load configuration: ${error.message}`, true);
@@ -337,7 +382,7 @@ el("workspaceForm").addEventListener("submit", async (event) => {
   const button = el("createWorkspaceButton");
   button.disabled = true;
   try {
-    await createWorkspace(el("workspaceName").value.trim() || "Hackathon Demo");
+    await createWorkspace(el("workspaceName").value.trim() || "Demo Workspace");
   } catch (error) {
     showToast(error.message, true);
   } finally {

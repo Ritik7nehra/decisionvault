@@ -57,16 +57,23 @@ def main() -> None:
     print("Conflict:", second["conflict_detected"])
     if not second.get("conflict_detected"):
         raise RuntimeError("Fresh-session contradiction was not detected")
-    memory_write = second.get("memory_write") or {}
-    if not memory_write.get("superseded_memory_ids"):
-        raise RuntimeError("Replacement decision did not supersede the prior memory")
+    proposal = second.get("memory_write") or {}
+    if proposal.get("status") != "proposed":
+        raise RuntimeError("Replacement was not held for approval")
+
+    approved = request(
+        "/api/memories/resolve",
+        {**credentials, "memory_id": proposal["id"], "approve": True},
+    )
+    if not approved.get("superseded_memory_ids"):
+        raise RuntimeError("Approval did not supersede the prior memory")
 
     memories = request("/api/memories/list", {**credentials, "limit": 20})
     statuses = {memory["status"] for memory in memories}
     if not {"active", "superseded"}.issubset(statuses):
         raise RuntimeError(f"Expected active and superseded memories, found: {statuses}")
     print("Memories:", memories)
-    print("Smoke test passed: fresh-session recall, conflict detection, and supersession verified.")
+    print("Smoke test passed: recall, conflict detection, approval, and supersession verified.")
 
 
 if __name__ == "__main__":

@@ -43,6 +43,8 @@ class NewConversationResponse(BaseModel):
 class ChatRequest(WorkspaceCredentials):
     conversation_id: UUID | None = None
     message: str = Field(min_length=1, max_length=6000)
+    # False asks "does this contradict anything?" without writing any memory.
+    record_memory: bool = True
 
     @field_validator("message")
     @classmethod
@@ -89,6 +91,7 @@ class MemoryView(BaseModel):
     created_at: datetime
     updated_at: datetime
     superseded_by_id: UUID | None = None
+    replaces_memory_ids: list[UUID] = Field(default_factory=list)
 
 
 class RetrievedMemory(MemoryView):
@@ -103,6 +106,18 @@ class MemoryWriteView(BaseModel):
     content: str
     stance: str
     importance: int
+    status: Literal["active", "proposed"]
+    replaces_memory_ids: list[UUID] = Field(default_factory=list)
+
+
+class ResolveMemoryRequest(WorkspaceCredentials):
+    memory_id: UUID
+    approve: bool
+
+
+class ResolveMemoryResponse(BaseModel):
+    memory_id: UUID
+    status: Literal["active", "rejected"]
     superseded_memory_ids: list[UUID] = Field(default_factory=list)
 
 
@@ -112,6 +127,7 @@ class ChatResponse(BaseModel):
     assistant_message_id: UUID
     answer: str
     conflict_detected: bool
+    conflicting_memory_ids: list[UUID] = Field(default_factory=list)
     retrieved_memories: list[RetrievedMemory]
     memory_write: MemoryWriteView | None = None
     actions: list[str]

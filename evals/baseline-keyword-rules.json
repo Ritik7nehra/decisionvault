@@ -1,0 +1,243 @@
+{
+  "model": "deterministic-local-dev",
+  "cases": 60,
+  "passed": 30,
+  "errors": 0,
+  "conflict_precision": 0.542,
+  "conflict_recall": 0.52,
+  "replacement_precision": 0.4,
+  "replacement_recall": 0.5,
+  "wrong_replacements": 15,
+  "by_category": {
+    "compatible_addition": "4/6",
+    "instruction_in_memory": "3/3",
+    "paraphrased_replacement": "0/8",
+    "question": "3/8",
+    "reaffirmed_by_negation": "1/8",
+    "replacement": "7/8",
+    "restatement": "5/5",
+    "several_memories": "2/4",
+    "uncommitted_proposal": "0/5",
+    "unrelated": "5/5"
+  },
+  "failures": [
+    {
+      "id": "replace-06",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "paraphrase-01",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "paraphrase-02",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "paraphrase-03",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "paraphrase-04",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "paraphrase-05",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "paraphrase-06",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "paraphrase-07",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "paraphrase-08",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "keep-01",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "keep-02",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "keep-03",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "keep-05",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "keep-06",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "keep-07",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": []
+    },
+    {
+      "id": "keep-08",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "question-01",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "question-02",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "question-03",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "question-04",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": []
+    },
+    {
+      "id": "question-05",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "proposal-01",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "proposal-02",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "proposal-03",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "proposal-04",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "proposal-05",
+      "conflicts": [],
+      "replaces": []
+    },
+    {
+      "id": "addition-05",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "addition-06",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    },
+    {
+      "id": "multi-03",
+      "conflicts": [
+        "M1",
+        "M2"
+      ],
+      "replaces": [
+        "M1",
+        "M2"
+      ]
+    },
+    {
+      "id": "multi-04",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": []
+    }
+  ]
+}

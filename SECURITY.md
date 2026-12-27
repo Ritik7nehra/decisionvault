@@ -2,7 +2,7 @@
 
 ## Supported version
 
-The latest commit on the default branch is the supported hackathon version.
+The latest commit on the default branch is the supported version.
 
 ## Reporting a vulnerability
 
@@ -10,7 +10,7 @@ Use GitHub’s private security-advisory feature for the repository. Do not plac
 
 ## Demo threat model
 
-DecisionVault is a time-scoped hackathon application, but it implements several production-oriented controls:
+DecisionVault is a demo application. It implements these controls:
 
 - cryptographically random workspace tokens;
 - SHA-256 token hashes at rest;
@@ -18,7 +18,11 @@ DecisionVault is a time-scoped hackathon application, but it implements several 
 - TLS CockroachDB connection guidance;
 - retrieved memory treated as untrusted data;
 - model-returned memory IDs allowlisted against the current retrieval result;
+- human approval before anything that contradicts an active decision takes effect;
 - fixed read-only Managed MCP operations rather than user-generated SQL;
+- the Managed MCP inspector endpoint is off by default, because it has no authentication;
+- hourly per-workspace and daily overall caps on chat turns, plus API Gateway throttling;
+- AI provider errors logged on the server and replaced with a generic message;
 - bounded messages, retrieval counts, MCP limits, connection pools, and retries;
 - security response headers;
 - durable failed-run and completed-run telemetry;

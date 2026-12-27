@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from datetime import UTC
 from uuid import uuid4
 
 import pytest
@@ -60,8 +61,8 @@ def test_deterministic_agent_flags_explicit_switch() -> None:
     assert plan.memory_action.supersedes_memory_ids == ["M1"]
 
 
-def test_agent_loop_retrieves_conflict_and_commits_supersession() -> None:
-    from datetime import datetime, timezone
+def test_agent_loop_retrieves_conflict_and_proposes_replacement() -> None:
+    from datetime import datetime
     from types import SimpleNamespace
 
     from app.agent import DecisionAgent
@@ -74,7 +75,7 @@ def test_agent_loop_retrieves_conflict_and_commits_supersession() -> None:
     new_memory_id = uuid4()
     assistant_message_id = uuid4()
     agent_run_id = uuid4()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     class FakeDatabase:
         committed_plan: dict | None = None
@@ -113,7 +114,7 @@ def test_agent_loop_retrieves_conflict_and_commits_supersession() -> None:
                 "assistant_message_id": assistant_message_id,
                 "agent_run_id": agent_run_id,
                 "new_memory_id": new_memory_id,
-                "superseded_memory_ids": [old_memory_id],
+                "pending_replacement_ids": [old_memory_id],
             }
 
         def record_failed_run(self, **_: object) -> None:
@@ -159,9 +160,71 @@ def test_agent_loop_retrieves_conflict_and_commits_supersession() -> None:
 
     assert result.conflict_detected is True
     assert result.memory_write is not None
-    assert result.memory_write.superseded_memory_ids == [old_memory_id]
+    assert result.memory_write.status == "proposed"
+    assert result.memory_write.replaces_memory_ids == [old_memory_id]
     assert result.retrieved_memories[0].id == old_memory_id
     assert database.committed_plan is not None
     action = database.committed_plan["memory_action"]
     assert action["conflict_memory_ids"] == [str(old_memory_id)]
     assert action["supersedes_memory_ids"] == [str(old_memory_id)]
+
+
+def test_check_only_reports_the_conflict_without_writing_memory() -> None:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from app.agent import DecisionAgent
+
+    old_id = uuid4()
+    now = datetime.now(UTC)
+    committed: dict = {}
+
+    class FakeDatabase:
+        def prepare_turn(self, **_: object) -> SimpleNamespace:
+            return SimpleNamespace(conversation_id=uuid4(), user_message_id=uuid4(), history=[])
+
+        def search_memories(self, **_: object) -> list[dict]:
+            return [
+                {
+                    "id": old_id,
+                    "memory_type": "decision",
+                    "subject": "authentication",
+                    "content": "Use OAuth.",
+                    "stance": "adopt",
+                    "status": "active",
+                    "importance": 3,
+                    "confidence": 0.9,
+                    "created_at": now,
+                    "updated_at": now,
+                    "superseded_by_id": None,
+                    "similarity": 0.8,
+                }
+            ]
+
+        def commit_turn(self, **kwargs: object) -> dict:
+            committed.update(kwargs)
+            return {
+                "assistant_message_id": uuid4(),
+                "agent_run_id": uuid4(),
+                "new_memory_id": None,
+                "pending_replacement_ids": [],
+            }
+
+    agent = DecisionAgent(
+        database=FakeDatabase(),  # type: ignore[arg-type]
+        ai_service=DeterministicAIService(256),
+        history_limit=10,
+        memory_top_k=5,
+    )
+    result = agent.chat(
+        workspace_id=uuid4(),
+        workspace_token="token-with-sufficient-length",
+        conversation_id=None,
+        message="Switch authentication to JWT and remove OAuth.",
+        record_memory=False,
+    )
+
+    assert result.conflicting_memory_ids == [old_id]
+    assert result.memory_write is None
+    assert committed["memory_embedding"] is None
+    assert committed["plan"]["memory_action"]["store"] is False
