@@ -128,9 +128,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mode", choices=("deterministic", "bedrock"), default="deterministic")
     parser.add_argument("--output", type=Path, help="also write the report to this JSON file")
+    parser.add_argument("--cases", type=Path, default=CASES, help="another labelled case file")
     args = parser.parse_args()
 
-    report = score(build_service(args.mode), load_cases())
+    report = score(build_service(args.mode), load_cases(args.cases))
     text = json.dumps(report, indent=2)
     print(text)
     if args.output:

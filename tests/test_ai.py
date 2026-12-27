@@ -68,6 +68,31 @@ def test_parse_agent_plan_still_requires_an_answer() -> None:
         parse_agent_plan('{"memory_action": {"store": false}}')
 
 
+@pytest.mark.parametrize(("supersedes", "saved"), [([], False), (["M1"], True)])
+def test_a_contradiction_is_saved_only_when_the_user_commits(
+    supersedes: list[str], saved: bool
+) -> None:
+    from app.agent import DecisionAgent
+    from app.models import AgentPlan, MemoryAction
+
+    plan = AgentPlan(
+        assistant_response="That conflicts with M1.",
+        memory_action=MemoryAction(
+            store=True,
+            memory_type="decision",
+            content="Use API keys.",
+            conflict_memory_ids=["M1"],
+            supersedes_memory_ids=supersedes,
+        ),
+    )
+    memories = [{"id": uuid4(), "label": "M1"}]
+
+    action = DecisionAgent._normalize_plan(plan, memories, "What about API keys?").memory_action
+
+    assert action.store is saved
+    assert action.conflict_memory_ids == [str(memories[0]["id"])]
+
+
 def test_deterministic_embedding_is_normalized_and_fixed_size() -> None:
     service = DeterministicAIService(256)
     vector = service.embed("OAuth authentication with PKCE")

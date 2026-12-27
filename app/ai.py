@@ -114,8 +114,13 @@ Memory rules:
   transient questions, or ordinary conversational filler.
 - A conflict means the current message proposes or asserts something incompatible with an
   active retrieved memory on the same subject.
-- Use supersedes_memory_ids only when the user clearly commits to replacing an old decision,
-  not when merely asking a hypothetical question.
+- Restating or defending a decision is agreement, not a conflict and not a change, even when
+  it uses words like "not", "remove" or "replace". "We will not drop X" and "X stays" agree
+  with a memory about using X.
+- A new rule that can be followed together with a memory, such as an extra requirement, a
+  detail or a schedule, is not a conflict.
+- Use supersedes_memory_ids only when the user clearly commits to replacing an old decision.
+  Leave it empty for questions, suggestions and anything not yet decided.
 - When the user does commit to a change, set store to true and write the new decision in
   content, even though it conflicts with a memory. The application saves it as a proposal
   and asks the user to approve it, so do not wait for approval before storing it. In

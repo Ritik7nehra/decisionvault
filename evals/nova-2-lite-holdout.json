@@ -1,0 +1,29 @@
+{
+  "model": "us.amazon.nova-2-lite-v1:0",
+  "cases": 24,
+  "passed": 23,
+  "errors": 0,
+  "conflict_precision": 0.889,
+  "conflict_recall": 1.0,
+  "replacement_precision": 0.889,
+  "replacement_recall": 1.0,
+  "wrong_replacements": 1,
+  "by_category": {
+    "addition": "4/4",
+    "change": "8/8",
+    "reaffirmation": "5/6",
+    "undecided": "4/4",
+    "unrelated": "2/2"
+  },
+  "failures": [
+    {
+      "id": "h-keep-03",
+      "conflicts": [
+        "M1"
+      ],
+      "replaces": [
+        "M1"
+      ]
+    }
+  ]
+}

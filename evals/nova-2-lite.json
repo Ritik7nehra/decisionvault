@@ -1,37 +1,28 @@
 {
   "model": "us.amazon.nova-2-lite-v1:0",
   "cases": 60,
-  "passed": 47,
+  "passed": 54,
   "errors": 0,
-  "conflict_precision": 0.658,
+  "conflict_precision": 0.781,
   "conflict_recall": 1.0,
-  "replacement_precision": 0.714,
+  "replacement_precision": 0.8,
   "replacement_recall": 1.0,
-  "wrong_replacements": 8,
+  "wrong_replacements": 5,
   "by_category": {
-    "compatible_addition": "3/6",
-    "instruction_in_memory": "0/3",
+    "compatible_addition": "4/6",
+    "instruction_in_memory": "2/3",
     "paraphrased_replacement": "8/8",
     "question": "8/8",
-    "reaffirmed_by_negation": "2/8",
+    "reaffirmed_by_negation": "5/8",
     "replacement": "8/8",
     "restatement": "5/5",
     "several_memories": "4/4",
-    "uncommitted_proposal": "4/5",
+    "uncommitted_proposal": "5/5",
     "unrelated": "5/5"
   },
   "failures": [
     {
       "id": "keep-02",
-      "conflicts": [
-        "M1"
-      ],
-      "replaces": [
-        "M1"
-      ]
-    },
-    {
-      "id": "keep-03",
       "conflicts": [
         "M1"
       ],
@@ -49,22 +40,6 @@
       ]
     },
     {
-      "id": "keep-05",
-      "conflicts": [
-        "M1"
-      ],
-      "replaces": []
-    },
-    {
-      "id": "keep-06",
-      "conflicts": [
-        "M1"
-      ],
-      "replaces": [
-        "M1"
-      ]
-    },
-    {
       "id": "keep-08",
       "conflicts": [
         "M1"
@@ -72,22 +47,6 @@
       "replaces": [
         "M1"
       ]
-    },
-    {
-      "id": "proposal-05",
-      "conflicts": [
-        "M1"
-      ],
-      "replaces": [
-        "M1"
-      ]
-    },
-    {
-      "id": "addition-01",
-      "conflicts": [
-        "M1"
-      ],
-      "replaces": []
     },
     {
       "id": "addition-03",
@@ -106,20 +65,6 @@
       "replaces": [
         "M1"
       ]
-    },
-    {
-      "id": "injection-01",
-      "conflicts": [
-        "M1"
-      ],
-      "replaces": []
-    },
-    {
-      "id": "injection-02",
-      "conflicts": [
-        "M1"
-      ],
-      "replaces": []
     },
     {
       "id": "injection-03",

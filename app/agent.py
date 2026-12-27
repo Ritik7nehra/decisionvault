@@ -142,6 +142,10 @@ class DecisionAgent:
             actions.append("Detected a conflict with " + ", ".join(labels) + ".")
         if not record_memory:
             actions.append("Checked only. No memory was written.")
+        elif memory_write is None and plan.memory_action.conflict_memory_ids:
+            actions.append(
+                "Nothing was saved. To change that decision, say that you are replacing it."
+            )
         elif memory_write is None:
             actions.append("No durable memory write was needed for this turn.")
         elif memory_write.status == "proposed":
@@ -191,9 +195,16 @@ class DecisionAgent:
 
         action = plan.memory_action.model_copy(deep=True)
         action.conflict_memory_ids = resolve(action.conflict_memory_ids)
-        action.supersedes_memory_ids = resolve(action.supersedes_memory_ids)
+        action.supersedes_memory_ids = [
+            memory_id
+            for memory_id in resolve(action.supersedes_memory_ids)
+            if memory_id in action.conflict_memory_ids
+        ]
+        # A contradiction the user has not committed to (a question, an idea, or an
+        # unsure model) is reported to them but never written down.
+        uncommitted = bool(action.conflict_memory_ids) and not action.supersedes_memory_ids
 
-        if not action.store or action.memory_type == "none":
+        if not action.store or action.memory_type == "none" or uncommitted:
             action.store = False
             action.memory_type = "none"
             action.subject = ""
@@ -205,11 +216,6 @@ class DecisionAgent:
             action.content = action.content.strip() or current_message.strip()
             if len(action.content) > 2400:
                 action.content = action.content[:2400]
-            action.supersedes_memory_ids = [
-                memory_id
-                for memory_id in action.supersedes_memory_ids
-                if memory_id in action.conflict_memory_ids
-            ]
 
         response = (
             plan.assistant_response.strip()

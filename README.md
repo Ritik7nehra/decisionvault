@@ -33,7 +33,8 @@ Design decisions worth a look:
 | Messages, memories, vectors and run traces share one database | No sync gap between a vector store and the source of truth |
 | Vector index on `(workspace_id, status, embedding)` | CockroachDB accelerates filtered vector search only for index prefix columns |
 | The model returns a typed plan; memory IDs are limited to those just retrieved | A model cannot rewrite records it was not shown |
-| Anything that contradicts an active decision waits for approval | A wrong model answer cannot overwrite the record |
+| A change that replaces an active decision waits for approval | A wrong model answer cannot overwrite the record |
+| A contradiction the user has not committed to is reported, not saved | A question or an idea never becomes a decision |
 | Approval fails if the old decision has already been replaced | Two approvals cannot leave two active replacements |
 | Retrieved memories are passed to the model as untrusted data | Reduces prompt injection through stored text |
 | Chat turns are capped per workspace and per day | Bounds model spend on a public demo |
@@ -99,20 +100,25 @@ second person.
 ```bash
 python scripts/evaluate.py                  # offline keyword rules, free
 python scripts/evaluate.py --mode bedrock   # the real model, 60 paid calls
+python scripts/evaluate.py --mode bedrock --cases evals/holdout_cases.jsonl   # 24 more
 ```
 
-| Planner | Cases passed | Wrong replacements | Replacement precision / recall |
-|---|---|---|---|
-| Offline keyword rules (baseline) | 30 / 60 | 15 | 0.40 / 0.50 |
-| Amazon Nova 2 Lite | 47 / 60 | 8 | 0.71 / 1.00 |
+| Planner | 60 main cases | Wrong replacements | Replacement precision / recall | 24 later cases |
+|---|---|---|---|---|
+| Offline keyword rules (baseline) | 30 / 60 | 15 | 0.40 / 0.50 | 16 / 24 |
+| Amazon Nova 2 Lite | 54 / 60 | 5 | 0.80 / 1.00 | 23 / 24 |
 
-The score covers the planning step, not retrieval. The Nova 2 Lite row is one run on 2026-12-27
-([full report](evals/nova-2-lite.json)). The model's instructions were changed after seeing its
-answers to these cases, so expect a lower score on new messages.
+The score covers the planning step, not retrieval. Each Nova 2 Lite figure is one run on
+2026-12-27 (reports: [main](evals/nova-2-lite.json), [later](evals/nova-2-lite-holdout.json)).
 
-Its main weakness is offering a replacement that nobody asked for: the app showed an Approve
-button in 15 of the 40 cases that should not have one, for example when a message restates a
-decision in the negative ("we will not switch"). Nothing is replaced without approval.
+The model's instructions were adjusted using the 60 main cases. The 24 in
+[`holdout_cases.jsonl`](evals/holdout_cases.jsonl) were written before the last adjustment and not
+used to tune it; the previous version passed 20 of them. One author wrote both sets, so expect
+real messages to be harder.
+
+It still sometimes offers a replacement nobody asked for (5 of the 40 main cases that contain no
+change, 1 of the 16 later ones), when a message turns a change down or adds a rule. Nothing is
+replaced without approval.
 
 ## Run with Amazon Bedrock
 
@@ -187,7 +193,7 @@ Interactive documentation is at `/docs`.
 
 ## Not done yet
 
-- Amazon Nova 2 Lite often offers a replacement when none was wanted.
+- Amazon Nova 2 Lite sometimes offers a replacement when none was wanted.
 - There are no user accounts. A workspace token lives in the browser, and whoever holds it can
   approve changes.
 - Anyone can create a workspace, so one visitor can use up the daily cap for everyone.
