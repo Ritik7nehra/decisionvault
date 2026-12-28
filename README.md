@@ -213,6 +213,16 @@ database, run `python scripts/migrate.py` again, before deploying the new code.
 
 [`ops/least_privilege.sql`](ops/least_privilege.sql) sets up a database user without delete rights.
 
+### Automatic releases
+
+A push to `main` releases to the live demo once the tests pass. GitHub signs in to AWS with a
+short-lived token, so no AWS key is stored. The new code is published as a numbered version,
+applies the migrations and passes a health check before visitors reach it. If the public address
+then fails, the previous version returns. Package versions are pinned in
+[`requirements-lambda.txt`](requirements-lambda.txt), and the tests use the same ones.
+
+Setting this up once is described in [`ops/github_deploy.md`](ops/github_deploy.md).
+
 ## Configuration
 
 | Variable | Default | Purpose |
