@@ -264,4 +264,15 @@ async def inspect_mcp() -> MCPInspectResponse:
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
 
-handler = Mangum(app, lifespan="off")
+_http_handler = Mangum(app, lifespan="off")
+
+
+def handler(event, context):
+    """Lambda entry point: web requests, plus a database setup task for the owner."""
+    # Only a direct, IAM-authorised invoke can send this key. API Gateway builds the event
+    # for a web request itself, so a visitor cannot add it.
+    if event.get("decisionvault_task") == "migrate":
+        from scripts.migrate import main as migrate
+
+        return {"exit_code": migrate()}
+    return _http_handler(event, context)

@@ -52,6 +52,8 @@ Globals:
     Environment:
       Variables:
         APP_ENV: production
+        # A verify-full connection string needs CA certificates. These are Lambda's own.
+        PGSSLROOTCERT: /etc/pki/tls/certs/ca-bundle.crt
         AI_MODE: bedrock
         DATABASE_URL: !Ref DatabaseUrl
         BEDROCK_REGION: !Ref AwsRegionForBedrock

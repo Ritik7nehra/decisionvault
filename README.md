@@ -5,6 +5,11 @@ or pull request contradicts it, and replaces it only after a person approves, ke
 
 Built with CockroachDB (memory and vector search), Amazon Bedrock and FastAPI.
 
+**[Try the live demo](https://lx0cli2ijk.execute-api.us-east-2.amazonaws.com/)**. No sign-up. It runs
+on free trial credits, so it may be offline after January 2027.
+
+![DecisionVault saves a decision, warns when a new session tries to reverse it, and replaces it only after approval](docs/demo.gif)
+
 ## What it does
 
 1. In one session you record: *"Use OAuth 2.1 with PKCE; reject JWT-only authentication."*
@@ -153,6 +158,7 @@ database, run `python scripts/migrate.py` again, before deploying the new code.
 | Variable | Default | Purpose |
 |---|---|---|
 | `DATABASE_URL` | none | CockroachDB connection string |
+| `DATABASE_URL_S3` | none | Private `s3://bucket/key` holding that string, used if `DATABASE_URL` is empty |
 | `AI_MODE` | `bedrock` | `bedrock` or `deterministic` |
 | `BEDROCK_REGION` | `us-east-1` | Source Region for Bedrock |
 | `BEDROCK_CHAT_MODEL_ID` | `us.amazon.nova-2-lite-v1:0` | Chat model or inference profile |

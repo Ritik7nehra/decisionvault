@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from typing import Literal
 
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -15,6 +18,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     database_url: str = ""
+    # Optional: a private s3://bucket/key holding the connection string, for deployments
+    # that should not keep it in the function's environment.
+    database_url_s3: str = ""
     db_pool_max_size: int = Field(default=4, ge=1, le=20)
     db_transaction_retries: int = Field(default=4, ge=1, le=10)
 
@@ -73,6 +79,22 @@ class Settings(BaseSettings):
         )
 
 
+def read_private_s3_text(uri: str) -> str:
+    """Return the object's text, or "" if it cannot be read yet."""
+    bucket, _, key = uri.removeprefix("s3://").partition("/")
+    try:
+        body = boto3.client("s3").get_object(Bucket=bucket, Key=key)["Body"].read()
+    except (BotoCoreError, ClientError) as exc:
+        logging.getLogger("decisionvault").warning(
+            "Could not read DATABASE_URL_S3 (%s)", exc.__class__.__name__
+        )
+        return ""
+    return body.decode("utf-8").strip()
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    if not settings.database_url and settings.database_url_s3:
+        settings.database_url = read_private_s3_text(settings.database_url_s3)
+    return settings
