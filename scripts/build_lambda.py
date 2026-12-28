@@ -40,7 +40,15 @@ def application_files() -> list[Path]:
     ]
 
 
+def require_web_page() -> None:
+    if not (ROOT / "app" / "static" / "index.html").is_file():
+        raise SystemExit(
+            "The web page is not built. Run: npm --prefix web ci && npm --prefix web run build"
+        )
+
+
 def build(output: Path, packages: Path) -> int:
+    require_web_page()
     files = [(path, path.relative_to(packages)) for path in packages.rglob("*")]
     files += [(path, path.relative_to(ROOT)) for path in application_files()]
     files = [

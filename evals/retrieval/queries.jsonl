@@ -1,0 +1,100 @@
+{"id": "q001", "split": "dev", "kind": "paraphrase", "query": "How do people log in to the product?", "expected": "d01"}
+{"id": "q002", "split": "dev", "kind": "term", "query": "PKCE", "expected": "d01"}
+{"id": "q003", "split": "test", "kind": "paraphrase", "query": "How long before an idle user gets kicked out?", "expected": "d02"}
+{"id": "q004", "split": "test", "kind": "term", "query": "refresh token rotation", "expected": "d02"}
+{"id": "q005", "split": "dev", "kind": "paraphrase", "query": "Can an admin prove who they are with a text message?", "expected": "d03"}
+{"id": "q006", "split": "dev", "kind": "term", "query": "WebAuthn", "expected": "d03"}
+{"id": "q007", "split": "test", "kind": "paraphrase", "query": "What makes a good enough login secret for a customer?", "expected": "d04"}
+{"id": "q008", "split": "test", "kind": "question", "query": "Do we make people change their password every few months?", "expected": "d04"}
+{"id": "q009", "split": "dev", "kind": "paraphrase", "query": "Who is allowed to do what inside an account?", "expected": "d05"}
+{"id": "q010", "split": "dev", "kind": "term", "query": "viewer role", "expected": "d05"}
+{"id": "q011", "split": "test", "kind": "question", "query": "Why not Postgres?", "expected": "d06"}
+{"id": "q012", "split": "test", "kind": "paraphrase", "query": "Which system holds the official copy of our records?", "expected": "d06"}
+{"id": "q013", "split": "dev", "kind": "paraphrase", "query": "May I keep something only in memory to make it faster?", "expected": "d07"}
+{"id": "q014", "split": "dev", "kind": "term", "query": "Redis TTL", "expected": "d07"}
+{"id": "q015", "split": "test", "kind": "paraphrase", "query": "How do shoppers find items in the catalogue?", "expected": "d08"}
+{"id": "q016", "split": "test", "kind": "term", "query": "OpenSearch", "expected": "d08"}
+{"id": "q017", "split": "dev", "kind": "paraphrase", "query": "Where do the pictures people send us end up?", "expected": "d09"}
+{"id": "q018", "split": "dev", "kind": "term", "query": "CloudFront", "expected": "d09"}
+{"id": "q019", "split": "test", "kind": "paraphrase", "query": "What happens to a task that keeps failing?", "expected": "d10"}
+{"id": "q020", "split": "test", "kind": "term", "query": "dead-letter queue", "expected": "d10"}
+{"id": "q021", "split": "dev", "kind": "question", "query": "Should we adopt Kafka?", "expected": "d11"}
+{"id": "q022", "split": "dev", "kind": "paraphrase", "query": "Do we need a distributed log for streaming events?", "expected": "d11"}
+{"id": "q023", "split": "test", "kind": "paraphrase", "query": "Can I set up our own container cluster?", "expected": "d12"}
+{"id": "q024", "split": "test", "kind": "term", "query": "API Gateway", "expected": "d12"}
+{"id": "q025", "split": "dev", "kind": "paraphrase", "query": "I fixed a server setting by clicking around the AWS website, is that fine?", "expected": "d13"}
+{"id": "q026", "split": "dev", "kind": "term", "query": "Terraform", "expected": "d13"}
+{"id": "q027", "split": "test", "kind": "paraphrase", "query": "Which country's data centre holds information about EU clients?", "expected": "d14"}
+{"id": "q028", "split": "test", "kind": "term", "query": "eu-central-1", "expected": "d14"}
+{"id": "q029", "split": "dev", "kind": "question", "query": "How long are database backups kept?", "expected": "d15"}
+{"id": "q030", "split": "dev", "kind": "paraphrase", "query": "When did we agree to practise getting data back?", "expected": "d15"}
+{"id": "q031", "split": "test", "kind": "paraphrase", "query": "How much work can we afford to lose if everything breaks?", "expected": "d16"}
+{"id": "q032", "split": "test", "kind": "term", "query": "RTO", "expected": "d16"}
+{"id": "q033", "split": "dev", "kind": "paraphrase", "query": "What runs automatically when I open a change for review?", "expected": "d17"}
+{"id": "q034", "split": "dev", "kind": "term", "query": "GitHub Actions", "expected": "d17"}
+{"id": "q035", "split": "test", "kind": "paraphrase", "query": "Can I keep my own side line of work going for a month?", "expected": "d18"}
+{"id": "q036", "split": "test", "kind": "term", "query": "trunk-based", "expected": "d18"}
+{"id": "q037", "split": "dev", "kind": "question", "query": "How many approvals does a pull request need?", "expected": "d19"}
+{"id": "q038", "split": "dev", "kind": "paraphrase", "query": "May I merge my own work without anyone looking?", "expected": "d19"}
+{"id": "q039", "split": "test", "kind": "paraphrase", "query": "May I ship something at 4pm at the end of the week?", "expected": "d20"}
+{"id": "q040", "split": "test", "kind": "question", "query": "When do we deploy?", "expected": "d20"}
+{"id": "q041", "split": "dev", "kind": "paraphrase", "query": "How do we hide half-built work from users?", "expected": "d21"}
+{"id": "q042", "split": "dev", "kind": "term", "query": "feature flags", "expected": "d21"}
+{"id": "q043", "split": "test", "kind": "paraphrase", "query": "The new version is throwing lots of failures, what do we do first?", "expected": "d22"}
+{"id": "q044", "split": "test", "kind": "question", "query": "When should we roll back?", "expected": "d22"}
+{"id": "q045", "split": "dev", "kind": "question", "query": "Which JavaScript library builds the user interface?", "expected": "d23"}
+{"id": "q046", "split": "dev", "kind": "term", "query": "TypeScript", "expected": "d23"}
+{"id": "q047", "split": "test", "kind": "paraphrase", "query": "How should I write the look of a new component?", "expected": "d24"}
+{"id": "q048", "split": "test", "kind": "term", "query": "Tailwind", "expected": "d24"}
+{"id": "q049", "split": "dev", "kind": "paraphrase", "query": "Are we building something for the iPhone app store?", "expected": "d25"}
+{"id": "q050", "split": "dev", "kind": "question", "query": "What is the plan for mobile?", "expected": "d25"}
+{"id": "q051", "split": "test", "kind": "question", "query": "Do we care about old Internet Explorer?", "expected": "d26"}
+{"id": "q052", "split": "test", "kind": "paraphrase", "query": "Which web browsers must a new page work in?", "expected": "d26"}
+{"id": "q053", "split": "dev", "kind": "paraphrase", "query": "Can blind people and those without a mouse operate our screens?", "expected": "d27"}
+{"id": "q054", "split": "dev", "kind": "term", "query": "WCAG", "expected": "d27"}
+{"id": "q055", "split": "test", "kind": "paraphrase", "query": "Which tongues will the product speak at launch?", "expected": "d28"}
+{"id": "q056", "split": "test", "kind": "term", "query": "translation files", "expected": "d28"}
+{"id": "q057", "split": "dev", "kind": "question", "query": "Is GraphQL allowed for partners?", "expected": "d29"}
+{"id": "q058", "split": "dev", "kind": "term", "query": "OpenAPI", "expected": "d29"}
+{"id": "q059", "split": "test", "kind": "paraphrase", "query": "How do we change an endpoint without breaking the people already using it?", "expected": "d30"}
+{"id": "q060", "split": "test", "kind": "question", "query": "How long does an old API version live?", "expected": "d30"}
+{"id": "q061", "split": "dev", "kind": "paraphrase", "query": "How should a long list of results be split up?", "expected": "d31"}
+{"id": "q062", "split": "dev", "kind": "term", "query": "cursor pagination", "expected": "d31"}
+{"id": "q063", "split": "test", "kind": "paraphrase", "query": "What happens if a client hammers our endpoints too hard?", "expected": "d32"}
+{"id": "q064", "split": "test", "kind": "term", "query": "429", "expected": "d32"}
+{"id": "q065", "split": "dev", "kind": "term", "query": "UUIDv7", "expected": "d33"}
+{"id": "q066", "split": "dev", "kind": "paraphrase", "query": "What should the key column of a new table look like?", "expected": "d33"}
+{"id": "q067", "split": "test", "kind": "paraphrase", "query": "Which clock do we save dates in?", "expected": "d34"}
+{"id": "q068", "split": "test", "kind": "term", "query": "UTC", "expected": "d34"}
+{"id": "q069", "split": "dev", "kind": "paraphrase", "query": "Can I use a float for a price?", "expected": "d35"}
+{"id": "q070", "split": "dev", "kind": "term", "query": "ISO 4217", "expected": "d35"}
+{"id": "q071", "split": "test", "kind": "paraphrase", "query": "Do we keep people's credit card digits?", "expected": "d36"}
+{"id": "q072", "split": "test", "kind": "term", "query": "Stripe", "expected": "d36"}
+{"id": "q073", "split": "dev", "kind": "paraphrase", "query": "What delivers the receipt and reset messages to customers?", "expected": "d37"}
+{"id": "q074", "split": "dev", "kind": "term", "query": "SES", "expected": "d37"}
+{"id": "q075", "split": "test", "kind": "paraphrase", "query": "What must never show up in our log lines?", "expected": "d38"}
+{"id": "q076", "split": "test", "kind": "term", "query": "request ID", "expected": "d38"}
+{"id": "q077", "split": "dev", "kind": "question", "query": "Where do alarms live?", "expected": "d39"}
+{"id": "q078", "split": "dev", "kind": "paraphrase", "query": "Who looks after a warning graph when it goes red?", "expected": "d39"}
+{"id": "q079", "split": "test", "kind": "term", "query": "Sentry", "expected": "d40"}
+{"id": "q080", "split": "test", "kind": "paraphrase", "query": "Where can I see crashes that nobody handled?", "expected": "d40"}
+{"id": "q081", "split": "dev", "kind": "paraphrase", "query": "Who do I wake up when something breaks at night?", "expected": "d41"}
+{"id": "q082", "split": "dev", "kind": "term", "query": "on call rota", "expected": "d41"}
+{"id": "q083", "split": "test", "kind": "paraphrase", "query": "After an outage, do we point fingers or write it up?", "expected": "d42"}
+{"id": "q084", "split": "test", "kind": "question", "query": "When is the postmortem due?", "expected": "d42"}
+{"id": "q085", "split": "dev", "kind": "paraphrase", "query": "Where do I put a new API key or database password?", "expected": "d43"}
+{"id": "q086", "split": "dev", "kind": "term", "query": "Secrets Manager", "expected": "d43"}
+{"id": "q087", "split": "test", "kind": "term", "query": "TLS 1.2", "expected": "d44"}
+{"id": "q088", "split": "test", "kind": "paraphrase", "query": "Is information scrambled while it sits on disk?", "expected": "d44"}
+{"id": "q089", "split": "dev", "kind": "paraphrase", "query": "A customer leaves, how soon is their information gone?", "expected": "d45"}
+{"id": "q090", "split": "dev", "kind": "question", "query": "What is our data retention rule?", "expected": "d45"}
+{"id": "q091", "split": "test", "kind": "paraphrase", "query": "Can we tell later which admin changed a setting?", "expected": "d46"}
+{"id": "q092", "split": "test", "kind": "term", "query": "append-only", "expected": "d46"}
+{"id": "q093", "split": "dev", "kind": "question", "query": "May I add a GPL library?", "expected": "d47"}
+{"id": "q094", "split": "dev", "kind": "paraphrase", "query": "Are there legal limits on which open source we can bundle?", "expected": "d47"}
+{"id": "q095", "split": "test", "kind": "paraphrase", "query": "How fast must we fix a vulnerable package?", "expected": "d48"}
+{"id": "q096", "split": "test", "kind": "term", "query": "Dependabot", "expected": "d48"}
+{"id": "q097", "split": "dev", "kind": "paraphrase", "query": "Should tests fake the database?", "expected": "d49"}
+{"id": "q098", "split": "dev", "kind": "question", "query": "How are integration tests run?", "expected": "d49"}
+{"id": "q099", "split": "test", "kind": "question", "query": "What language do we write new services in?", "expected": "d50"}
+{"id": "q100", "split": "test", "kind": "term", "query": "type hints", "expected": "d50"}

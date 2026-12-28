@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import gzip
 import io
 import json
 import zipfile
@@ -10,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import main
+from scripts import build_lambda
 from scripts.build_lambda import build
 from scripts.release_lambda import HEALTH_EVENT, ReleaseError, release
 
@@ -116,7 +119,52 @@ def test_the_app_accepts_the_health_check_event() -> None:
         loop.close()
 
 
-def test_the_zip_holds_the_application_and_its_migrations(tmp_path: Path) -> None:
+@pytest.mark.skipif(
+    not (main.STATIC_DIR / "assets").is_dir(), reason="the web page is not built"
+)
+@pytest.mark.parametrize("accept", ["gzip, br", ""])
+def test_lambda_serves_the_page_script_intact(accept: str) -> None:
+    script = next((main.STATIC_DIR / "assets").glob("*.js"))
+    path = f"/assets/{script.name}"
+    http = HEALTH_EVENT["requestContext"]["http"] | {"path": path}
+    event = HEALTH_EVENT | {
+        "rawPath": path,
+        "rawQueryString": "",
+        "headers": {"host": "example.test", "accept-encoding": accept},
+        "requestContext": HEALTH_EVENT["requestContext"] | {"http": http},
+    }
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        response = main.handler(event, SimpleNamespace(aws_request_id="t", function_name="app"))
+    finally:
+        asyncio.set_event_loop(None)
+        loop.close()
+
+    assert response["statusCode"] == 200
+    body = response["body"]
+    if accept:
+        assert response["headers"]["content-encoding"] == "gzip"
+        assert response["isBase64Encoded"]
+        body = gzip.decompress(base64.b64decode(body)).decode()
+    else:
+        assert "content-encoding" not in response["headers"]
+    assert body == script.read_text()
+
+
+def test_packaging_stops_when_the_web_page_is_not_built(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(build_lambda, "ROOT", tmp_path)
+
+    with pytest.raises(SystemExit, match="not built"):
+        build_lambda.build(tmp_path / "app.zip", tmp_path)
+
+
+def test_the_zip_holds_the_application_and_its_migrations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(build_lambda, "require_web_page", lambda: None)
     packages = tmp_path / "packages"
     (packages / "library" / "__pycache__").mkdir(parents=True)
     (packages / "library" / "code.py").write_text("")

@@ -14,6 +14,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from app.search import CANDIDATES, any_word_query, is_lookup, merge, plain_words
+
 METRIC_COLUMNS = (
     "embed_ms",
     "search_ms",
@@ -60,10 +62,8 @@ class TurnContext:
     history: list[dict[str, str]]
 
 
-def memory_search_sql(dimension: int) -> str:
-    """Workspace-scoped cosine search over active memories."""
+def _found_columns(dimension: int) -> str:
     return f"""
-        SELECT
             id,
             memory_type,
             subject,
@@ -76,9 +76,29 @@ def memory_search_sql(dimension: int) -> str:
             updated_at,
             superseded_by_id,
             1 - (embedding <=> %s::VECTOR({dimension})) AS similarity
+    """
+
+
+def memory_search_sql(dimension: int, include_history: bool = False) -> str:
+    """Workspace-scoped cosine search, over active memories unless history is asked for."""
+    only_active = "" if include_history else "AND status = 'active'"
+    return f"""
+        SELECT {_found_columns(dimension)}
         FROM memories
-        WHERE workspace_id = %s AND status = 'active'
+        WHERE workspace_id = %s {only_active}
         ORDER BY embedding <=> %s::VECTOR({dimension})
+        LIMIT %s
+    """
+
+
+def word_search_sql(dimension: int, include_history: bool = False) -> str:
+    """Workspace-scoped full-text search, best word match first."""
+    only_active = "" if include_history else "AND status = 'active'"
+    return f"""
+        SELECT {_found_columns(dimension)}
+        FROM memories
+        WHERE workspace_id = %s {only_active} AND search_terms @@ %s::TSQUERY
+        ORDER BY ts_rank(search_terms, %s::TSQUERY) DESC, created_at DESC, id
         LIMIT %s
     """
 
@@ -152,6 +172,11 @@ class Database:
             row["access_token_hash"], self._token_hash(token)
         ):
             raise WorkspaceAuthenticationError("Invalid workspace credentials")
+
+    def verify_workspace(self, workspace_id: UUID, token: str) -> None:
+        """Refuse wrong credentials before the caller spends anything on their behalf."""
+        with self._get_pool().connection() as conn:
+            self._verify_workspace(conn, workspace_id, token)
 
     def _vector_literal(self, values: list[float]) -> str:
         if len(values) != self.embedding_dimension:
@@ -297,22 +322,51 @@ class Database:
 
         return self._run_transaction(operation)
 
+    def search_candidates(
+        self,
+        workspace_id: UUID,
+        token: str,
+        embedding: list[float],
+        text: str,
+        include_history: bool = False,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """The two ranked lists before merging: closest in meaning, then matching words."""
+        vector = self._vector_literal(embedding)
+        dimension = self.embedding_dimension
+        with self._get_pool().connection() as conn:
+            self._verify_workspace(conn, workspace_id, token)
+            by_meaning = conn.execute(
+                memory_search_sql(dimension, include_history),
+                (vector, workspace_id, vector, CANDIDATES),
+            ).fetchall()
+            query = ""
+            if words := plain_words(text):
+                stems = conn.execute(
+                    "SELECT to_tsvector('english', %s)::STRING AS stems", (words,)
+                ).fetchone()
+                query = any_word_query(stems["stems"])
+            by_words = []
+            if query:
+                by_words = conn.execute(
+                    word_search_sql(dimension, include_history),
+                    (vector, workspace_id, query, query, CANDIDATES),
+                ).fetchall()
+        return [dict(row) for row in by_meaning], [dict(row) for row in by_words]
+
     def search_memories(
         self,
         workspace_id: UUID,
         token: str,
         embedding: list[float],
         limit: int,
+        *,
+        text: str = "",
+        include_history: bool = False,
     ) -> list[dict[str, Any]]:
-        vector = self._vector_literal(embedding)
-        dimension = self.embedding_dimension
-        with self._get_pool().connection() as conn:
-            self._verify_workspace(conn, workspace_id, token)
-            rows = conn.execute(
-                memory_search_sql(dimension),
-                (vector, workspace_id, vector, limit),
-            ).fetchall()
-        return [dict(row) for row in rows]
+        by_meaning, by_words = self.search_candidates(
+            workspace_id, token, embedding, text if is_lookup(text) else "", include_history
+        )
+        return merge(by_meaning, by_words, limit)
 
     def list_memories(
         self, workspace_id: UUID, token: str, limit: int

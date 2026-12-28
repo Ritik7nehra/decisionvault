@@ -1,8 +1,14 @@
-.PHONY: setup migrate run test lint format verify-bedrock verify-mcp smoke sam-build sam-deploy
+.PHONY: setup web web-test migrate run test lint format verify-bedrock verify-mcp smoke sam-build sam-deploy
 
 setup:
 	python -m venv .venv
 	. .venv/bin/activate && python -m pip install --upgrade pip && pip install -r requirements-dev.txt
+
+web:
+	npm --prefix web ci && npm --prefix web run build
+
+web-test:
+	npm --prefix web test
 
 migrate:
 	python scripts/migrate.py
@@ -28,7 +34,9 @@ verify-mcp:
 smoke:
 	python scripts/smoke_test.py
 
-sam-build:
+# SAM copies the whole folder, so the downloaded web packages are removed after the page is built.
+sam-build: web
+	rm -rf web/node_modules
 	sam build --use-container
 
 sam-deploy:

@@ -113,9 +113,27 @@ class MemoryView(BaseModel):
     replaces_memory_ids: list[UUID] = Field(default_factory=list)
 
 
-class RetrievedMemory(MemoryView):
-    label: str
+class FoundMemory(MemoryView):
     similarity: float
+    # "meaning" (vector distance), "words" (full-text match), or both.
+    matched_by: list[str] = Field(default_factory=list)
+
+
+class RetrievedMemory(FoundMemory):
+    label: str
+
+
+class SearchMemoriesRequest(WorkspaceCredentials):
+    query: str = Field(min_length=1, max_length=500)
+    limit: int = Field(default=8, ge=1, le=20)
+
+    @field_validator("query")
+    @classmethod
+    def clean_query(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("query cannot be blank")
+        return cleaned
 
 
 class MemoryWriteView(BaseModel):

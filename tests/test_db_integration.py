@@ -155,6 +155,58 @@ def test_vector_index_can_serve_the_memory_search(database: Database) -> None:
     assert "vector search" in plan, plan
 
 
+def test_search_finds_old_decisions_by_words(database: Database) -> None:
+    workspace_id, token, old_id, [proposal] = propose_replacements(database)
+    database.resolve_proposal(workspace_id, token, proposal.id, approve=True)
+    query = "OAuth"
+
+    active = database.search_memories(
+        workspace_id, token, ai.embed(query), limit=5, text=query
+    )
+    everything = database.search_memories(
+        workspace_id, token, ai.embed(query), limit=5, text=query, include_history=True
+    )
+
+    assert [row["id"] for row in active] == [proposal.id]
+    assert {row["id"] for row in everything} == {old_id, proposal.id}
+    assert all(row["matched_by"] == ["meaning", "words"] for row in everything)
+
+
+@pytest.mark.parametrize("query", ["the and of", "?!&|", "';--", "zzzz"])
+def test_search_without_usable_words_still_answers(database: Database, query: str) -> None:
+    workspace_id, token, old_id, _ = propose_replacements(database)
+
+    found = database.search_memories(
+        workspace_id, token, ai.embed("authentication"), limit=5, text=query
+    )
+
+    assert [row["id"] for row in found] == [old_id]
+    assert found[0]["matched_by"] == ["meaning"]
+
+
+def test_a_long_question_is_ranked_by_meaning_alone(database: Database) -> None:
+    workspace_id, token, _, _ = propose_replacements(database)
+    question = "what did we decide about OAuth for authentication"
+
+    found = database.search_memories(
+        workspace_id, token, ai.embed(question), limit=5, text=question
+    )
+
+    assert found
+    assert all(row["matched_by"] == ["meaning"] for row in found)
+
+
+def test_word_search_stays_inside_the_workspace(database: Database) -> None:
+    propose_replacements(database)
+    other_id, other_token = new_workspace(database)
+
+    found = database.search_memories(
+        other_id, other_token, ai.embed("OAuth"), limit=5, text="OAuth", include_history=True
+    )
+
+    assert found == []
+
+
 def test_workspace_hourly_limit(migrated: None) -> None:
     db = make_database(chat_limit_per_workspace_hourly=2)
     try:
@@ -235,3 +287,26 @@ def test_usage_summary_adds_up_one_workspace_only(database: Database) -> None:
     assert measured["turns"] == 2 and measured["failed_turns"] == 0
     with pytest.raises(WorkspaceAuthenticationError):
         database.usage_summary(workspace_id, other_token, hours=1)
+
+
+def test_search_endpoint_over_the_real_database(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AI_MODE", "deterministic")
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    monkeypatch.setattr(main, "database", database)
+    monkeypatch.setattr(main, "ai_service", ai)
+    workspace_id, token, old_id, [proposal] = propose_replacements(database)
+    body = {"workspace_id": str(workspace_id), "workspace_token": token, "query": "OAuth"}
+    client = TestClient(main.app)
+
+    found = client.post("/api/memories/search", json=body)
+    wrong_key = client.post("/api/memories/search", json=body | {"workspace_token": "x" * 32})
+
+    assert found.status_code == 200
+    assert {row["id"] for row in found.json()} == {str(old_id), str(proposal.id)}
+    assert all("words" in row["matched_by"] for row in found.json())
+    assert wrong_key.status_code == 403

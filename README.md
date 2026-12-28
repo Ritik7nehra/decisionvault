@@ -3,7 +3,7 @@
 **An agent that remembers why a software team made a decision, notices when a later conversation
 or pull request contradicts it, and replaces it only after a person approves, keeping the history.**
 
-Built with CockroachDB (memory and vector search), Amazon Bedrock and FastAPI.
+Built with CockroachDB (memory, vector search and full-text search), Amazon Bedrock and FastAPI.
 
 **[Try the live demo](https://lx0cli2ijk.execute-api.us-east-2.amazonaws.com/)**. No sign-up. It runs
 on free trial credits, so it may be offline after January 2027.
@@ -19,6 +19,18 @@ on free trial credits, so it may be offline after January 2027.
 5. On approval, the new decision becomes `active` and the old one is marked `superseded` and linked
    to it, in one transaction. On rejection, the old decision stays.
 
+## The web app
+
+- A three-step tour: record a decision, contradict it in a new chat, then decide.
+- A conflict shows the current decision and the proposed change side by side.
+- **Decisions** lists every record with its history, filters as you type and searches on Enter.
+- **Trace** shows what the agent did and how close each memory was; **Insights** shows speed and cost.
+- Light and dark colours, and a layout for phones.
+
+Built with React and TypeScript in [`web/`](web/). Vite builds it into `app/static`, which the
+Python app serves. Everything comes from the app's own address, so the Content-Security-Policy
+allows no third-party or inline scripts.
+
 ## How it works
 
 ```mermaid
@@ -27,7 +39,7 @@ flowchart LR
     C[Coding assistant] -->|MCP| M[mcp_server.py]
     M -->|web API| A
     A -->|embed| T[Titan Text Embeddings V2]
-    A -->|vector search| D[(CockroachDB)]
+    A -->|vector + word search| D[(CockroachDB)]
     A -->|message + memories| N[Nova 2 Lite]
     N -->|typed JSON plan| A
     A -->|one transaction| D
@@ -48,7 +60,7 @@ Design decisions worth a look:
 
 ## Run it locally (no AWS account needed)
 
-You need Python 3.12+ and CockroachDB, installed or through Docker:
+You need Python 3.12+, Node.js 22.18+ and CockroachDB, installed or through Docker:
 
 ```bash
 docker run -d --name crdb -p 26257:26257 cockroachdb/cockroach:v26.4.1 start-single-node --insecure
@@ -61,6 +73,8 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env
+npm --prefix web ci
+npm --prefix web run build    # builds the page into app/static
 ```
 
 In `.env`, set:
@@ -76,6 +90,9 @@ uvicorn app.main:app --port 8000
 ```
 
 Open <http://localhost:8000>.
+
+To work on the page, keep that server running and start `npm --prefix web run dev`, which reloads
+on every change and passes API calls to port 8000.
 
 `deterministic` mode replaces the models with keyword rules so the app runs offline. It handles the
 demo sentences but misreads questions and negations, so it says nothing about the real model's
@@ -154,7 +171,7 @@ python scripts/evaluate.py --mode bedrock --cases evals/holdout_cases.jsonl   # 
 | Offline keyword rules (baseline) | 30 / 60 | 15 | 0.40 / 0.50 | 16 / 24 |
 | Amazon Nova 2 Lite | 54 / 60 | 5 | 0.80 / 1.00 | 23 / 24 |
 
-The score covers the planning step, not retrieval. Each Nova 2 Lite figure is one run on
+The score covers the planning step; retrieval is scored under [Search](#search). Each Nova 2 Lite figure is one run on
 2026-12-27 (reports: [main](evals/nova-2-lite.json), [later](evals/nova-2-lite-holdout.json)).
 
 The model's instructions were adjusted using the 60 main cases. The 24 in
@@ -165,6 +182,34 @@ real messages to be harder.
 It still sometimes offers a replacement nobody asked for (5 of the 40 main cases that contain no
 change, 1 of the 16 later ones), when a message turns a change down or adds a rule. Nothing is
 replaced without approval.
+
+## Search
+
+Records are found two ways: by **meaning** (Titan vectors, CockroachDB vector index) and by
+**words** (CockroachDB full-text search). A short lookup of up to three words, such as `PKCE` or
+`secrets manager`, merges the two rankings by reciprocal rank fusion. A longer question is ranked
+by meaning alone, because mixing its everyday words in made the results worse.
+
+| Method, on 50 held-back questions | Right decision first | In the top 5 |
+|---|---|---|
+| Meaning only | 76% | 90% |
+| Words only | 56% | 62% |
+| Always merged | 70% | 90% |
+| **Merged for short lookups (the app)** | **84%** | **94%** |
+
+The set is 50 made-up decisions and 100 questions, split by decision into a practice half and a
+held-back half. The three-word rule was chosen on the practice half (70% first and 98% in the top
+5, against 66% and 98% for meaning only), after the first merged version had already been scored on
+both halves. One author wrote everything and nobody has reviewed it; one question is worth two
+points. Meaning was ranked by exact cosine similarity, not through the approximate index.
+
+```bash
+export DATABASE_URL='postgresql://root@localhost:26257/defaultdb?sslmode=disable'  # disposable
+python scripts/migrate.py
+# the numbers above, from saved Titan rankings (free)
+python scripts/evaluate_retrieval.py --embedder recorded:evals/retrieval/titan_rankings.json
+python scripts/evaluate_retrieval.py --embedder bedrock   # ask Titan again, under one cent
+```
 
 ## Speed and cost
 
@@ -204,7 +249,7 @@ statements in [`template.yaml`](template.yaml).
 database first, then:
 
 ```bash
-sam build --use-container
+make sam-build     # builds the page, then the function
 sam deploy --guided
 ```
 
@@ -247,6 +292,8 @@ and `COCKROACH_CLUSTER_ID`. See [`.env.example`](.env.example) for the rest.
 ```bash
 ruff check .
 pytest
+npm --prefix web test     # the page's helpers and components
+npm --prefix web run build   # type check, then build
 ```
 
 The database tests are skipped unless you point them at a **disposable** CockroachDB:
@@ -263,6 +310,7 @@ TEST_DATABASE_URL='postgresql://root@localhost:26257/defaultdb?sslmode=disable' 
 | `POST` | `/api/conversations` | Start a new session |
 | `POST` | `/api/chat` | Retrieve, plan, act, persist. `record_memory: false` only checks |
 | `POST` | `/api/memories/list` | Active, proposed, superseded and rejected memories |
+| `POST` | `/api/memories/search` | Find memories, old ones included, by meaning and words |
 | `POST` | `/api/memories/resolve` | Approve or reject a proposed change |
 | `POST` | `/api/usage` | Speed, tokens and estimated model cost for one workspace |
 | `GET` | `/api/health?deep=true` | Application and database health |
@@ -277,6 +325,7 @@ Interactive documentation is at `/docs`.
 - There are no user accounts. A workspace token lives in the browser, and whoever holds it can
   approve changes.
 - Anyone can create a workspace, so one visitor can use up the daily cap for everyone.
+- Search calls are not in the speed and cost numbers and have no daily cap of their own.
 
 ## Background
 

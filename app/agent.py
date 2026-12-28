@@ -91,6 +91,7 @@ class DecisionAgent:
                     token=workspace_token,
                     embedding=query_embedding,
                     limit=self.memory_top_k,
+                    text=message,
                 )
             memories = []
             for index, memory in enumerate(raw_memories, start=1):
@@ -160,6 +161,7 @@ class DecisionAgent:
                 superseded_by_id=memory["superseded_by_id"],
                 label=memory["label"],
                 similarity=float(memory["similarity"]),
+                matched_by=memory.get("matched_by", []),
             )
             for memory in memories
         ]
@@ -177,9 +179,8 @@ class DecisionAgent:
                 replaces_memory_ids=commit["pending_replacement_ids"],
             )
 
-        actions = [
-            f"Retrieved {len(memories)} active memories with CockroachDB vector search."
-        ]
+        found = "1 active memory" if len(memories) == 1 else f"{len(memories)} active memories"
+        actions = [f"Retrieved {found} by meaning and by words with CockroachDB."]
         if plan.memory_action.conflict_memory_ids:
             labels = [
                 str(memory["label"])
@@ -198,7 +199,7 @@ class DecisionAgent:
         elif memory_write.status == "proposed":
             actions.append(
                 f"Proposed a change to {len(memory_write.replaces_memory_ids)} earlier "
-                "record(s). Nothing is replaced until you approve it in the ledger."
+                "record(s). Nothing is replaced until you approve it."
             )
         else:
             actions.append(

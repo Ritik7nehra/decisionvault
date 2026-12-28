@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mangum import Mangum
@@ -29,6 +30,7 @@ from app.models import (
     ChatResponse,
     CreateWorkspaceRequest,
     CreateWorkspaceResponse,
+    FoundMemory,
     HealthResponse,
     ListMemoriesRequest,
     MCPInspectResponse,
@@ -38,6 +40,7 @@ from app.models import (
     PublicConfigResponse,
     ResolveMemoryRequest,
     ResolveMemoryResponse,
+    SearchMemoriesRequest,
     UsageRequest,
     UsageResponse,
 )
@@ -121,6 +124,12 @@ async def request_context(request: Request, call_next):
         "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
         "base-uri 'none'; form-action 'self'"
     )
+    if request.url.path.startswith("/assets/") and response.status_code in (200, 304):
+        # The build puts a fingerprint of the content in these names, so they never change.
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif not request.url.path.startswith("/api/"):
+        # Other page files keep their names between releases, so the browser must ask again.
+        response.headers["Cache-Control"] = "no-cache"
     if request.url.scheme == "https":
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -250,6 +259,21 @@ def list_memories(payload: ListMemoriesRequest) -> list[MemoryView]:
     return [MemoryView(**row) for row in rows]
 
 
+@app.post("/api/memories/search", response_model=list[FoundMemory])
+def search_memories(payload: SearchMemoriesRequest) -> list[FoundMemory]:
+    """Find decisions, old ones included, by meaning and by words."""
+    database.verify_workspace(payload.workspace_id, payload.workspace_token)
+    rows = database.search_memories(
+        workspace_id=payload.workspace_id,
+        token=payload.workspace_token,
+        embedding=ai_service.embed(payload.query),
+        limit=payload.limit,
+        text=payload.query,
+        include_history=True,
+    )
+    return [FoundMemory(**row) for row in rows]
+
+
 @app.post("/api/memories/resolve", response_model=ResolveMemoryResponse)
 def resolve_memory(payload: ResolveMemoryRequest) -> ResolveMemoryResponse:
     result = database.resolve_proposal(
@@ -286,8 +310,14 @@ async def inspect_mcp() -> MCPInspectResponse:
     return await mcp_inspector.inspect()
 
 
+# The page is built from web/ into app/static. The API still works without it.
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+if (STATIC_DIR / "index.html").is_file():
+    # Only page files are compressed; neither Lambda nor API Gateway would do it for us.
+    page = GZipMiddleware(StaticFiles(directory=STATIC_DIR, html=True), minimum_size=1000)
+    app.mount("/", page, name="static")
+else:
+    logger.warning("The web page is not built: npm --prefix web ci && npm --prefix web run build")
 
 _http_handler = Mangum(app, lifespan="off")
 

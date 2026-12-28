@@ -10,6 +10,9 @@ __pycache__/
 htmlcov/
 build/
 dist/
+# The web page is built from web/
+app/static/
+node_modules/
 *.egg-info/
 .aws-sam/
 .sam-cache/

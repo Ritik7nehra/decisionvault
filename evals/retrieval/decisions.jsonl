@@ -1,0 +1,50 @@
+{"id": "d01", "subject": "authentication", "content": "Sign-in uses OAuth 2.1 with PKCE. Home-grown password login and JWT-only sessions are rejected because we cannot revoke them quickly (ADR-001)."}
+{"id": "d02", "subject": "session lifetime", "content": "Sessions expire after 8 hours of inactivity and refresh tokens rotate on every use."}
+{"id": "d03", "subject": "multi-factor", "content": "Administrator accounts must use a WebAuthn hardware security key. SMS codes are not allowed for administrators."}
+{"id": "d04", "subject": "password policy", "content": "Customer passwords need at least 12 characters and are checked against known breached lists. We do not force periodic changes."}
+{"id": "d05", "subject": "authorization", "content": "Permissions use role-based access control with four roles: owner, admin, editor and viewer."}
+{"id": "d06", "subject": "primary database", "content": "CockroachDB is the primary database. We chose it over PostgreSQL to survive a region going down."}
+{"id": "d07", "subject": "caching", "content": "Redis is used only as a cache, never as a source of truth, and every key has a TTL."}
+{"id": "d08", "subject": "product search", "content": "Product search runs on OpenSearch. We do not use SQL LIKE queries for search."}
+{"id": "d09", "subject": "file uploads", "content": "User uploads go to Amazon S3 with server-side encryption and are served through CloudFront."}
+{"id": "d10", "subject": "background jobs", "content": "Background jobs go through SQS, with a dead-letter queue after five attempts."}
+{"id": "d11", "subject": "event streaming", "content": "We do not run Kafka. Our volume does not justify operating it."}
+{"id": "d12", "subject": "compute", "content": "Services run on AWS Lambda behind API Gateway. We do not use Kubernetes."}
+{"id": "d13", "subject": "infrastructure as code", "content": "All cloud resources are defined in Terraform and changes made by hand in the console are reverted."}
+{"id": "d14", "subject": "data residency", "content": "Data belonging to European customers is stored only in eu-central-1."}
+{"id": "d15", "subject": "backups", "content": "Database backups run every hour, are kept for 35 days, and a restore is rehearsed each quarter."}
+{"id": "d16", "subject": "recovery targets", "content": "After a disaster we may lose at most 5 minutes of data (RPO) and must be back within one hour (RTO)."}
+{"id": "d17", "subject": "continuous integration", "content": "GitHub Actions runs lint and tests on every pull request."}
+{"id": "d18", "subject": "branching", "content": "We use trunk-based development with short-lived branches and no long-running develop branch."}
+{"id": "d19", "subject": "code review", "content": "Every change needs one approval from someone who did not write it."}
+{"id": "d20", "subject": "release timing", "content": "We deploy on every merge to main, except on Friday after 2pm."}
+{"id": "d21", "subject": "feature flags", "content": "Unfinished features ship dark behind feature flags, and each flag is removed within 30 days."}
+{"id": "d22", "subject": "rollback", "content": "If the error rate doubles after a release, roll back first and investigate second."}
+{"id": "d23", "subject": "frontend", "content": "The web app is built with React and TypeScript."}
+{"id": "d24", "subject": "styling", "content": "Styles use Tailwind. CSS-in-JS libraries are not allowed."}
+{"id": "d25", "subject": "mobile", "content": "There is no native mobile app this year. The website must work well on phones."}
+{"id": "d26", "subject": "browser support", "content": "We support the last two versions of Chrome, Safari, Firefox and Edge. Internet Explorer is not supported."}
+{"id": "d27", "subject": "accessibility", "content": "Screens must meet WCAG 2.2 level AA, including use by keyboard alone."}
+{"id": "d28", "subject": "languages", "content": "All user-facing text lives in translation files. English and German ship first."}
+{"id": "d29", "subject": "api style", "content": "Public APIs are REST described with OpenAPI. We do not offer GraphQL."}
+{"id": "d30", "subject": "api versioning", "content": "A breaking API change gets a new /v2 path and the old path stays for 12 months."}
+{"id": "d31", "subject": "pagination", "content": "List endpoints use cursor pagination, never page numbers."}
+{"id": "d32", "subject": "rate limiting", "content": "Each API key may make 100 requests per minute, and anything over that gets HTTP 429."}
+{"id": "d33", "subject": "identifiers", "content": "New tables use UUIDv7 primary keys so that rows sort by creation time."}
+{"id": "d34", "subject": "time zones", "content": "All timestamps are stored in UTC and converted to local time only in the interface."}
+{"id": "d35", "subject": "money", "content": "Amounts are stored as whole cents with an ISO 4217 currency code, never as floating point."}
+{"id": "d36", "subject": "payments", "content": "Card payments go through Stripe, so card numbers never touch our servers."}
+{"id": "d37", "subject": "email", "content": "Transactional email is sent with Amazon SES from a dedicated subdomain."}
+{"id": "d38", "subject": "logging", "content": "Logs are structured JSON with a request ID. Tokens and email addresses are never logged."}
+{"id": "d39", "subject": "monitoring", "content": "Dashboards and alarms live in CloudWatch, and every alarm names an owner."}
+{"id": "d40", "subject": "error tracking", "content": "Uncaught exceptions are reported to Sentry together with source maps."}
+{"id": "d41", "subject": "on-call", "content": "One engineer is on call each week, Monday to Monday, with a named backup."}
+{"id": "d42", "subject": "incident review", "content": "Every customer-facing outage gets a blameless write-up within three working days."}
+{"id": "d43", "subject": "secrets", "content": "Secrets are kept in AWS Secrets Manager and rotated every 90 days. Nothing secret goes into git."}
+{"id": "d44", "subject": "encryption", "content": "All traffic uses TLS 1.2 or newer and stored data is encrypted with KMS keys."}
+{"id": "d45", "subject": "data retention", "content": "Personal data of a closed account is deleted within 30 days."}
+{"id": "d46", "subject": "audit trail", "content": "Administrator actions are written to an append-only audit trail kept for one year."}
+{"id": "d47", "subject": "licences", "content": "Code under copyleft licences such as GPL is not allowed in anything we ship."}
+{"id": "d48", "subject": "dependency updates", "content": "Dependabot opens upgrade pull requests weekly and security patches are merged within 48 hours."}
+{"id": "d49", "subject": "testing", "content": "Integration tests use a real database in a container instead of mocks."}
+{"id": "d50", "subject": "language", "content": "New backend services are written in Python 3.12 with type hints."}

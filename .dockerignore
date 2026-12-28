@@ -6,3 +6,5 @@ __pycache__
 .ruff_cache
 .aws-sam
 *.zip
+web/node_modules
+app/static
