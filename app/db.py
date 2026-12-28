@@ -14,6 +14,19 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+METRIC_COLUMNS = (
+    "embed_ms",
+    "search_ms",
+    "plan_ms",
+    "input_tokens",
+    "output_tokens",
+    "embedding_tokens",
+)
+
+
+def metric_values(metrics: dict[str, int] | None) -> list[int | None]:
+    return [(metrics or {}).get(column) for column in METRIC_COLUMNS]
+
 
 class DatabaseNotConfigured(RuntimeError):
     pass
@@ -344,6 +357,7 @@ class Database:
         model_id: str,
         embedding_model_id: str,
         latency_ms: int,
+        metrics: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         assistant_message_id = uuid4()
         agent_run_id = uuid4()
@@ -450,9 +464,16 @@ class Database:
                     model_id,
                     embedding_model_id,
                     latency_ms,
-                    status
+                    status,
+                    embed_ms,
+                    search_ms,
+                    plan_ms,
+                    input_tokens,
+                    output_tokens,
+                    embedding_tokens
                 )
-                VALUES (%s, %s, %s, %s, %s::UUID[], %s, %s, %s, %s, 'completed')
+                VALUES (%s, %s, %s, %s, %s::UUID[], %s, %s, %s, %s, 'completed',
+                        %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     agent_run_id,
@@ -464,6 +485,7 @@ class Database:
                     model_id,
                     embedding_model_id,
                     latency_ms,
+                    *metric_values(metrics),
                 ),
             )
 
@@ -548,6 +570,7 @@ class Database:
         embedding_model_id: str,
         latency_ms: int,
         error_code: str,
+        metrics: dict[str, int] | None = None,
     ) -> UUID:
         run_id = uuid4()
 
@@ -565,9 +588,16 @@ class Database:
                     embedding_model_id,
                     latency_ms,
                     status,
-                    error_code
+                    error_code,
+                    embed_ms,
+                    search_ms,
+                    plan_ms,
+                    input_tokens,
+                    output_tokens,
+                    embedding_tokens
                 )
-                VALUES (%s, %s, %s, ARRAY[]::UUID[], '{}'::JSONB, %s, %s, %s, 'failed', %s)
+                VALUES (%s, %s, %s, ARRAY[]::UUID[], '{}'::JSONB, %s, %s, %s, 'failed', %s,
+                        %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     run_id,
@@ -577,11 +607,43 @@ class Database:
                     embedding_model_id,
                     latency_ms,
                     error_code[:120],
+                    *metric_values(metrics),
                 ),
             )
             return run_id
 
         return self._run_transaction(operation)
+
+    def usage_summary(self, workspace_id: UUID, token: str, hours: int) -> dict[str, Any]:
+        """Speed and token totals for one workspace's recent agent runs."""
+        with self._get_pool().connection() as conn:
+            self._verify_workspace(conn, workspace_id, token)
+            row = conn.execute(
+                """
+                SELECT
+                    count(*) AS turns,
+                    count(*) FILTER (WHERE r.status = 'failed') AS failed_turns,
+                    percentile_disc(0.5) WITHIN GROUP (ORDER BY r.latency_ms)
+                        AS median_latency_ms,
+                    percentile_disc(0.95) WITHIN GROUP (ORDER BY r.latency_ms)
+                        AS p95_latency_ms,
+                    avg(r.embed_ms) AS avg_embed_ms,
+                    avg(r.search_ms) AS avg_search_ms,
+                    avg(r.plan_ms) AS avg_plan_ms,
+                    coalesce(sum(r.input_tokens), 0) AS input_tokens,
+                    coalesce(sum(r.output_tokens), 0) AS output_tokens,
+                    coalesce(sum(r.embedding_tokens), 0) AS embedding_tokens
+                FROM agent_runs AS r
+                JOIN conversations AS c ON c.id = r.conversation_id
+                WHERE c.workspace_id = %s
+                  AND r.created_at >= now() - (%s::INT8 * INTERVAL '1 hour')
+                  -- Runs from before tokens were recorded would look free, so leave them out.
+                  AND r.embed_ms IS NOT NULL
+                """,
+                (workspace_id, hours),
+            ).fetchone()
+        assert row is not None
+        return {key: None if value is None else round(value) for key, value in row.items()}
 
     def ping(self) -> dict[str, Any]:
         with self._get_pool().connection() as conn:

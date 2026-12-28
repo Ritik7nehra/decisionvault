@@ -248,6 +248,11 @@ button { cursor: pointer; }
 .memory-footer { margin-top: 10px; display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 0.66rem; }
 
 .trace { padding: 0 20px; }
+.usage { padding: 0 20px; }
+.usage dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; margin: 0; font-size: 0.76rem; }
+.usage dt { color: var(--muted); }
+.usage dd { margin: 0; text-align: right; color: #cad6de; font-variant-numeric: tabular-nums; }
+.usage p { margin: 10px 0 0; }
 .trace-actions { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .trace-action { border-left: 2px solid var(--accent); padding: 5px 0 5px 10px; color: #cad6de; font-size: 0.76rem; }
 .trace-action.conflict { border-color: var(--danger); }

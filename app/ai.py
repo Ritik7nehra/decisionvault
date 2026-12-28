@@ -11,6 +11,7 @@ import boto3
 from botocore.config import Config
 
 from app.models import AgentPlan, MemoryAction
+from app.usage import add_usage
 
 
 class AIServiceError(RuntimeError):
@@ -83,6 +84,7 @@ class BedrockAIService(AIService):
         except Exception as exc:  # boto3 exposes several provider-specific exceptions
             raise AIServiceError(f"Bedrock embedding request failed: {exc}") from exc
 
+        add_usage(embedding_tokens=int(payload.get("inputTextTokenCount", 0)))
         embedding = payload.get("embedding")
         if embedding is None:
             embedding = payload.get("embeddingsByType", {}).get("float")
@@ -174,6 +176,12 @@ Return exactly one JSON object and no markdown. It must match this shape:
                     }
                 ],
                 inferenceConfig={"maxTokens": 1300, "temperature": 0.1, "topP": 0.9},
+            )
+            # Counted before parsing: a reply that cannot be used is still billed.
+            tokens = response.get("usage", {})
+            add_usage(
+                input_tokens=int(tokens.get("inputTokens", 0)),
+                output_tokens=int(tokens.get("outputTokens", 0)),
             )
             blocks = response["output"]["message"]["content"]
             raw_text = "".join(str(block.get("text", "")) for block in blocks)

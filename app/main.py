@@ -38,7 +38,10 @@ from app.models import (
     PublicConfigResponse,
     ResolveMemoryRequest,
     ResolveMemoryResponse,
+    UsageRequest,
+    UsageResponse,
 )
+from app.usage import TokenUsage, model_cost_usd
 
 settings = get_settings()
 logging.basicConfig(
@@ -46,6 +49,8 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 logger = logging.getLogger("decisionvault")
+# Lambda installs its own log handler first, which makes basicConfig do nothing there.
+logger.setLevel(getattr(logging, settings.log_level, logging.INFO))
 
 app = FastAPI(
     title=settings.app_name,
@@ -254,6 +259,26 @@ def resolve_memory(payload: ResolveMemoryRequest) -> ResolveMemoryResponse:
         approve=payload.approve,
     )
     return ResolveMemoryResponse(**result)
+
+
+@app.post("/api/usage", response_model=UsageResponse)
+def usage(payload: UsageRequest) -> UsageResponse:
+    summary = database.usage_summary(
+        workspace_id=payload.workspace_id,
+        token=payload.workspace_token,
+        hours=payload.hours,
+    )
+    cost = model_cost_usd(
+        TokenUsage(
+            input_tokens=summary["input_tokens"],
+            output_tokens=summary["output_tokens"],
+            embedding_tokens=summary["embedding_tokens"],
+        ),
+        input_price=settings.price_input_per_million,
+        output_price=settings.price_output_per_million,
+        embedding_price=settings.price_embedding_per_million,
+    )
+    return UsageResponse(hours=payload.hours, estimated_model_cost_usd=cost, **summary)
 
 
 @app.get("/api/mcp/inspect", response_model=MCPInspectResponse)

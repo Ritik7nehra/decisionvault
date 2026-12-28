@@ -166,6 +166,25 @@ It still sometimes offers a replacement nobody asked for (5 of the 40 main cases
 change, 1 of the 16 later ones), when a message turns a change down or adds a rule. Nothing is
 replaced without approval.
 
+## Speed and cost
+
+Every chat turn records its total time, the time spent embedding, searching and in the model, and
+the tokens Bedrock reports. Failed turns are recorded too, with what they had already spent. The
+app shows the last 24 hours for your workspace, and `POST /api/usage` returns the same numbers for
+up to 30 days (`hours`). Turns saved before measuring began are left out.
+
+Cost is an estimate: recorded tokens times the prices in the configuration table. It leaves out
+Lambda, API Gateway and the database.
+
+Each turn also writes one JSON log line with these numbers and no message text. In CloudWatch Logs
+Insights:
+
+```
+filter @message like /"event": "chat_turn"/
+| parse @message '"latency_ms": *,' as latency
+| stats count(), pct(latency, 50), pct(latency, 95) by bin(1h)
+```
+
 ## Run with Amazon Bedrock
 
 Set `AI_MODE=bedrock` and `DATABASE_URL` to your cluster, configure AWS credentials, then check
@@ -205,6 +224,9 @@ database, run `python scripts/migrate.py` again, before deploying the new code.
 | `BEDROCK_CHAT_MODEL_ID` | `us.amazon.nova-2-lite-v1:0` | Chat model or inference profile |
 | `CHAT_LIMIT_PER_WORKSPACE_HOURLY` | `30` | Turns per workspace per hour |
 | `CHAT_LIMIT_DAILY` | `500` | Turns across all workspaces per 24 hours |
+| `PRICE_INPUT_PER_MILLION` | `0.33` | US dollars per million input tokens, for the cost estimate |
+| `PRICE_OUTPUT_PER_MILLION` | `2.75` | US dollars per million output tokens |
+| `PRICE_EMBEDDING_PER_MILLION` | `0.02` | US dollars per million embedding tokens |
 | `MCP_INSPECTOR_ENABLED` | `false` | Exposes a read-only cluster inspector to every visitor |
 
 The optional inspector uses CockroachDB Cloud Managed MCP and also needs `COCKROACH_MCP_API_KEY`
@@ -232,6 +254,7 @@ TEST_DATABASE_URL='postgresql://root@localhost:26257/defaultdb?sslmode=disable' 
 | `POST` | `/api/chat` | Retrieve, plan, act, persist. `record_memory: false` only checks |
 | `POST` | `/api/memories/list` | Active, proposed, superseded and rejected memories |
 | `POST` | `/api/memories/resolve` | Approve or reject a proposed change |
+| `POST` | `/api/usage` | Speed, tokens and estimated model cost for one workspace |
 | `GET` | `/api/health?deep=true` | Application and database health |
 | `GET` | `/api/config` | Non-secret settings for the UI |
 | `GET` | `/api/mcp/inspect` | Cluster inspector, when enabled |

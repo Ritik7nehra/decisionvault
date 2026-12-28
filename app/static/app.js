@@ -180,8 +180,62 @@ async function resolveProposal(memoryId, approve, actions) {
   await refreshMemories();
 }
 
+function duration(ms) {
+  if (ms === null) return "–";
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`;
+}
+
+function dollars(amount) {
+  return amount > 0 && amount < 0.0001 ? "under $0.0001" : `$${amount.toFixed(4)}`;
+}
+
+async function refreshUsage() {
+  if (!state.workspaceId) return;
+  const panel = el("usagePanel");
+  const note = document.createElement("p");
+  note.className = "muted";
+  try {
+    const usage = await fetchJson("/api/usage", {
+      method: "POST",
+      body: JSON.stringify({
+        workspace_id: state.workspaceId,
+        workspace_token: state.workspaceToken,
+      }),
+    });
+    if (!usage.turns) {
+      note.textContent = "No measured chat turns in the last 24 hours.";
+      panel.replaceChildren(note);
+      return;
+    }
+    const failed = usage.failed_turns ? ` (${usage.failed_turns} failed)` : "";
+    const rows = [
+      ["Chat turns", `${usage.turns}${failed}`],
+      ["Median response", duration(usage.median_latency_ms)],
+      ["95th percentile", duration(usage.p95_latency_ms)],
+      ["Average model call", duration(usage.avg_plan_ms)],
+      ["Average vector search", duration(usage.avg_search_ms)],
+      ["Tokens in / out", `${usage.input_tokens.toLocaleString()} / ${usage.output_tokens.toLocaleString()}`],
+      ["Estimated model cost", dollars(usage.estimated_model_cost_usd)],
+    ];
+    const list = document.createElement("dl");
+    rows.forEach(([label, value]) => {
+      const term = document.createElement("dt");
+      term.textContent = label;
+      const detail = document.createElement("dd");
+      detail.textContent = value;
+      list.append(term, detail);
+    });
+    note.textContent = "This workspace only. Cost covers model tokens, not hosting or the database.";
+    panel.replaceChildren(list, note);
+  } catch (error) {
+    note.textContent = error.message;
+    panel.replaceChildren(note);
+  }
+}
+
 async function refreshMemories() {
   if (!state.workspaceId) return;
+  refreshUsage();
   try {
     const memoriesData = await fetchJson("/api/memories/list", {
       method: "POST",
@@ -315,6 +369,7 @@ async function sendMessage(text) {
     await refreshMemories();
   } catch (error) {
     typing.remove();
+    refreshUsage();
     addMessage("assistant", `I could not complete this turn: ${error.message}`, { conflict: true });
     showToast(error.message, true);
   } finally {

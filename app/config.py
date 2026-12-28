@@ -46,6 +46,13 @@ class Settings(BaseSettings):
     chat_limit_per_workspace_hourly: int = Field(default=30, ge=1)
     chat_limit_daily: int = Field(default=500, ge=1)
 
+    # US dollars per million tokens, used only to estimate model cost. The defaults are the
+    # Amazon Bedrock on-demand prices for Nova 2 Lite and Titan Text Embeddings V2 in
+    # us-east-2 (AWS Price List API, December 2026). Change them with the model or Region.
+    price_input_per_million: float = Field(default=0.33, ge=0)
+    price_output_per_million: float = Field(default=2.75, ge=0)
+    price_embedding_per_million: float = Field(default=0.02, ge=0)
+
     cors_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
     request_max_chars: int = Field(default=6000, ge=500, le=50000)
 

@@ -1,15 +1,32 @@
 from __future__ import annotations
 
+import json
+import logging
 import time
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from app.ai import AIService
 from app.models import AgentPlan, ChatResponse, MemoryWriteView, RetrievedMemory
+from app.usage import TokenUsage, track_usage
 
 if TYPE_CHECKING:
     from app.db import Database
+
+logger = logging.getLogger("decisionvault")
+
+
+@contextmanager
+def timed(timings: dict[str, int], key: str) -> Iterator[None]:
+    """Add the time spent in the block, even when it raises."""
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        timings[key] += int((time.perf_counter() - started) * 1000)
 
 
 class DecisionAgent:
@@ -35,7 +52,28 @@ class DecisionAgent:
         message: str,
         record_memory: bool = True,
     ) -> ChatResponse:
+        with track_usage() as usage:
+            return self._chat(
+                usage,
+                workspace_id=workspace_id,
+                workspace_token=workspace_token,
+                conversation_id=conversation_id,
+                message=message,
+                record_memory=record_memory,
+            )
+
+    def _chat(
+        self,
+        usage: TokenUsage,
+        *,
+        workspace_id: UUID,
+        workspace_token: str,
+        conversation_id: UUID | None,
+        message: str,
+        record_memory: bool,
+    ) -> ChatResponse:
         started = time.perf_counter()
+        timings = {"embed_ms": 0, "search_ms": 0, "plan_ms": 0}
         turn = self.database.prepare_turn(
             workspace_id=workspace_id,
             token=workspace_token,
@@ -45,31 +83,35 @@ class DecisionAgent:
         )
 
         try:
-            query_embedding = self.ai_service.embed(message)
-            raw_memories = self.database.search_memories(
-                workspace_id=workspace_id,
-                token=workspace_token,
-                embedding=query_embedding,
-                limit=self.memory_top_k,
-            )
+            with timed(timings, "embed_ms"):
+                query_embedding = self.ai_service.embed(message)
+            with timed(timings, "search_ms"):
+                raw_memories = self.database.search_memories(
+                    workspace_id=workspace_id,
+                    token=workspace_token,
+                    embedding=query_embedding,
+                    limit=self.memory_top_k,
+                )
             memories = []
             for index, memory in enumerate(raw_memories, start=1):
                 enriched = dict(memory)
                 enriched["label"] = f"M{index}"
                 memories.append(enriched)
 
-            raw_plan = self.ai_service.plan(
-                message=message,
-                history=turn.history,
-                memories=memories,
-            )
+            with timed(timings, "plan_ms"):
+                raw_plan = self.ai_service.plan(
+                    message=message,
+                    history=turn.history,
+                    memories=memories,
+                )
             plan = self._normalize_plan(raw_plan, memories, message)
             if not record_memory:
                 plan.memory_action.store = False
                 plan.memory_action.supersedes_memory_ids = []
             memory_embedding = None
             if plan.memory_action.store:
-                memory_embedding = self.ai_service.embed(plan.memory_action.content)
+                with timed(timings, "embed_ms"):
+                    memory_embedding = self.ai_service.embed(plan.memory_action.content)
 
             elapsed_ms = int((time.perf_counter() - started) * 1000)
             plan_dict = plan.model_dump(mode="json")
@@ -84,6 +126,7 @@ class DecisionAgent:
                 model_id=self.ai_service.model_id,
                 embedding_model_id=self.ai_service.embedding_model_id,
                 latency_ms=elapsed_ms,
+                metrics={**timings, **asdict(usage)},
             )
         except Exception as exc:
             elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -95,8 +138,12 @@ class DecisionAgent:
                     embedding_model_id=self.ai_service.embedding_model_id,
                     latency_ms=elapsed_ms,
                     error_code=exc.__class__.__name__,
+                    metrics={**timings, **asdict(usage)},
                 )
+            self._log_turn("failed", elapsed_ms, timings, usage)
             raise
+
+        self._log_turn("completed", elapsed_ms, timings, usage)
 
         retrieved_views = [
             RetrievedMemory(
@@ -171,6 +218,23 @@ class DecisionAgent:
             agent_run_id=commit["agent_run_id"],
             model_id=self.ai_service.model_id,
             latency_ms=elapsed_ms,
+        )
+
+    def _log_turn(
+        self, status: str, latency_ms: int, timings: dict[str, int], usage: TokenUsage
+    ) -> None:
+        # One JSON line per turn for log queries. It holds no message text or credentials.
+        logger.info(
+            json.dumps(
+                {
+                    "event": "chat_turn",
+                    "status": status,
+                    "model_id": self.ai_service.model_id,
+                    "latency_ms": latency_ms,
+                    **timings,
+                    **asdict(usage),
+                }
+            )
         )
 
     @staticmethod

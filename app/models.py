@@ -59,6 +59,25 @@ class ListMemoriesRequest(WorkspaceCredentials):
     limit: int = Field(default=50, ge=1, le=200)
 
 
+class UsageRequest(WorkspaceCredentials):
+    hours: int = Field(default=24, ge=1, le=720)
+
+
+class UsageResponse(BaseModel):
+    hours: int
+    turns: int
+    failed_turns: int
+    median_latency_ms: int | None
+    p95_latency_ms: int | None
+    avg_embed_ms: int | None
+    avg_search_ms: int | None
+    avg_plan_ms: int | None
+    input_tokens: int
+    output_tokens: int
+    embedding_tokens: int
+    estimated_model_cost_usd: float
+
+
 class MemoryAction(BaseModel):
     store: bool = False
     memory_type: Literal["decision", "constraint", "preference", "fact", "task", "none"] = (

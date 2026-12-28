@@ -24,6 +24,7 @@ from app.db import (
     WorkspaceAuthenticationError,
     memory_search_sql,
 )
+from app.usage import add_usage
 from scripts.migrate import apply_migrations
 
 URL = os.getenv("TEST_DATABASE_URL", "")
@@ -178,3 +179,59 @@ def test_daily_limit_covers_every_workspace(migrated: None) -> None:
             db.prepare_turn(second_id, second_token, None, "two", 10)
     finally:
         db.close()
+
+
+class CountingAI(DeterministicAIService):
+    def embed(self, text: str) -> list[float]:
+        add_usage(embedding_tokens=3)
+        return super().embed(text)
+
+
+class BrokenAI(CountingAI):
+    def plan(self, **_: object):
+        raise RuntimeError("no reply")
+
+
+def test_usage_summary_adds_up_one_workspace_only(database: Database) -> None:
+    workspace_id, token = new_workspace(database)
+    other_id, other_token = new_workspace(database)
+
+    def turn(service: DeterministicAIService, message: str) -> None:
+        DecisionAgent(
+            database=database, ai_service=service, history_limit=10, memory_top_k=5
+        ).chat(
+            workspace_id=workspace_id,
+            workspace_token=token,
+            conversation_id=None,
+            message=message,
+        )
+
+    turn(CountingAI(DIMENSION), OLD)  # embeds the question and the stored memory
+    turn(CountingAI(DIMENSION), "What did we choose?")
+    with pytest.raises(RuntimeError):
+        turn(BrokenAI(DIMENSION), "Hello")
+
+    summary = database.usage_summary(workspace_id, token, hours=1)
+    assert summary["turns"] == 3
+    assert summary["failed_turns"] == 1
+    assert summary["embedding_tokens"] == 12
+    assert summary["median_latency_ms"] is not None
+    assert summary["p95_latency_ms"] >= summary["median_latency_ms"]
+
+    empty = database.usage_summary(other_id, other_token, hours=1)
+    assert empty["turns"] == 0 and empty["median_latency_ms"] is None
+
+    # A run saved before tokens were recorded has no measurements. It is not counted.
+    with database._get_pool().connection() as conn:
+        conn.execute(
+            """
+            UPDATE agent_runs SET embed_ms = NULL, input_tokens = NULL
+            WHERE status = 'failed' AND conversation_id IN
+                (SELECT id FROM conversations WHERE workspace_id = %s)
+            """,
+            (workspace_id,),
+        )
+    measured = database.usage_summary(workspace_id, token, hours=1)
+    assert measured["turns"] == 2 and measured["failed_turns"] == 0
+    with pytest.raises(WorkspaceAuthenticationError):
+        database.usage_summary(workspace_id, other_token, hours=1)
