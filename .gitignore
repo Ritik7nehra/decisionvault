@@ -16,3 +16,6 @@ dist/
 .DS_Store
 .idea/
 .vscode/settings.json
+# MCP client settings hold a workspace token
+.mcp.json
+.cursor/mcp.json

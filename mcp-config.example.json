@@ -1,5 +1,14 @@
 {
   "mcpServers": {
+    "decisionvault": {
+      "command": "/path/to/decisionvault/.venv/bin/python",
+      "args": ["/path/to/decisionvault/scripts/mcp_server.py"],
+      "env": {
+        "DECISIONVAULT_URL": "https://your-instance.example",
+        "DECISIONVAULT_WORKSPACE_ID": "YOUR_WORKSPACE_ID",
+        "DECISIONVAULT_WORKSPACE_TOKEN": "YOUR_WORKSPACE_TOKEN"
+      }
+    },
     "cockroachdb-cloud": {
       "type": "http",
       "url": "https://cockroachlabs.cloud/mcp",

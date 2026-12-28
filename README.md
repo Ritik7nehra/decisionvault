@@ -24,6 +24,8 @@ on free trial credits, so it may be offline after January 2027.
 ```mermaid
 flowchart LR
     U[Browser UI] --> A[FastAPI agent]
+    C[Coding assistant] -->|MCP| M[mcp_server.py]
+    M -->|web API| A
     A -->|embed| T[Titan Text Embeddings V2]
     A -->|vector search| D[(CockroachDB)]
     A -->|message + memories| N[Nova 2 Lite]
@@ -94,6 +96,45 @@ python scripts/check_change.py
 ```
 
 It compares the description of a change, not the code diff.
+
+## Use it from your coding assistant (MCP)
+
+[`scripts/mcp_server.py`](scripts/mcp_server.py) lets Claude Code, Cursor or another MCP client ask
+"did we already decide this?" while you work. It runs on your machine and uses the web API, so it
+needs no database or AWS credentials.
+
+| Tool | What it does |
+|---|---|
+| `check_decision` | Says whether a planned change contradicts a recorded decision. Records no decision |
+| `list_decisions` | Lists current decisions and changes waiting for approval |
+| `record_decision` | Saves a decision. A change to an existing one is only proposed |
+
+There is no approve tool: a person approves in the web app.
+
+1. Install the dependency in a virtual environment: `pip install mcp==2.0.0`.
+2. Open your DecisionVault app and create a workspace. In the browser's developer console, run
+   `localStorage.getItem("decisionvault.workspace.v1")` to read its ID and token. With the same
+   workspace, proposed changes appear in that browser with approve buttons (press ↻).
+3. Add this to `.mcp.json` (Claude Code) or `.cursor/mcp.json` (Cursor), with full paths:
+
+```json
+{
+  "mcpServers": {
+    "decisionvault": {
+      "command": "/path/to/decisionvault/.venv/bin/python",
+      "args": ["/path/to/decisionvault/scripts/mcp_server.py"],
+      "env": {
+        "DECISIONVAULT_URL": "https://your-instance.example",
+        "DECISIONVAULT_WORKSPACE_ID": "your-workspace-id",
+        "DECISIONVAULT_WORKSPACE_TOKEN": "your-workspace-token"
+      }
+    }
+  }
+}
+```
+
+The token can also approve changes through the web API, so treat it like a password and keep that
+file out of git. Each check or record counts toward the chat limits.
 
 ## How accurate is it?
 
