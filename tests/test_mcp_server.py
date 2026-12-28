@@ -43,13 +43,21 @@ def configure(monkeypatch: pytest.MonkeyPatch, url: str = "https://vault.example
     monkeypatch.setenv("DECISIONVAULT_WORKSPACE_TOKEN", TOKEN)
 
 
-def test_no_tool_can_approve_a_change() -> None:
+def test_no_tool_can_approve_a_change_or_start_a_run() -> None:
     async def run():
         async with Client(mcp_server.server) as client:
             return await client.list_tools()
 
     names = {tool.name for tool in asyncio.run(run()).tools}
-    assert names == {"check_decision", "list_decisions", "record_decision"}
+    assert names == {
+        "check_decision",
+        "list_decisions",
+        "record_decision",
+        "plan_goal",
+        "orchestration_status",
+        "my_handoffs",
+        "report_handoff",
+    }
 
 
 def test_check_reports_the_conflict_and_records_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,3 +141,35 @@ def test_missing_settings_are_named(monkeypatch: pytest.MonkeyPatch) -> None:
     text, failed = use("list_decisions")
 
     assert failed and "DECISIONVAULT_URL" in text
+
+
+def test_planning_a_goal_runs_nothing_and_shows_what_needs_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = {
+        "step": "t1",
+        "plan_version": 1,
+        "status": "pending",
+        "role": "operations",
+        "title": "Tell the team",
+        "tool": "teams.post_message",
+        "needs_approval": True,
+        "simulated": True,
+    }
+    run = {
+        "id": "r1",
+        "status": "planned",
+        "goal": "Announce it",
+        "plan_version": 1,
+        "conflicts": [],
+        "notes": [],
+        "tasks": [task],
+    }
+    sent = reply_with(monkeypatch, run)
+
+    text, failed = use("plan_goal", goal="Announce it")
+
+    assert not failed
+    assert [path for path, _ in sent] == ["/api/orchestrations"]
+    assert "simulated, needs a person's approval" in text
+    assert "Nothing has run" in text

@@ -54,3 +54,40 @@ export function save(workspace: Workspace, conversationId: string | null): void 
     // Storage can be unavailable; the workspace then lasts until the page closes.
   }
 }
+
+// The approver key is kept apart from the workspace token, and only for its own workspace.
+export const APPROVER_KEY = "decisionvault.approver.v1";
+
+export interface Approver {
+  key: string;
+  signedIn: boolean;
+  /** Known for a sign-in session; a pasted or generated key is checked by the server. */
+  expiresAt: string | null;
+}
+
+export function loadApprover(workspaceId: string): Approver | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(APPROVER_KEY) || "null");
+    if (value?.workspaceId !== workspaceId || !value.key) return null;
+    if (value.expiresAt && Date.parse(value.expiresAt) <= Date.now()) return null;
+    return { key: value.key, signedIn: Boolean(value.signedIn), expiresAt: value.expiresAt ?? null };
+  } catch {
+    return null;
+  }
+}
+
+export function saveApprover(workspaceId: string, approver: Approver): void {
+  try {
+    localStorage.setItem(APPROVER_KEY, JSON.stringify({ workspaceId, ...approver }));
+  } catch {
+    // Storage can be unavailable; the key then lasts until the page closes.
+  }
+}
+
+export function clearApprover(): void {
+  try {
+    localStorage.removeItem(APPROVER_KEY);
+  } catch {
+    // Nothing was stored.
+  }
+}

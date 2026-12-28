@@ -19,6 +19,7 @@ const memory = (id: string, status: MemoryStatus, extra: Partial<Memory> = {}): 
   id,
   status,
   memory_type: "decision",
+  data_class: "internal",
   subject: `subject ${id}`,
   content: `content ${id}`,
   stance: "",

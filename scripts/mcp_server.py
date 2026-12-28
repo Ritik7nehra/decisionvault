@@ -2,8 +2,11 @@
 """MCP server: lets a coding assistant ask DecisionVault "did we already decide this?".
 
 It runs on your machine over stdio and uses the web API of a DecisionVault instance, so it
-needs no database or AWS credentials. There is deliberately no tool that approves a change:
-an assistant can propose one, and a person approves it in the web app.
+needs no database or AWS credentials. There is deliberately no tool that approves a change
+or starts a run: an assistant can propose one, and a person approves it in the web app.
+
+It can also work as a person's own agent: it lists work an orchestration has handed over and
+reports how it went. Give it an operator key for that, so the report carries that name.
 
 Environment: DECISIONVAULT_URL, DECISIONVAULT_WORKSPACE_ID, DECISIONVAULT_WORKSPACE_TOKEN.
 """
@@ -166,6 +169,92 @@ def record_decision(statement: str) -> str:
             ]
         )
     return f"Recorded. {summary}"
+
+
+def describe_run(run: dict[str, Any]) -> str:
+    lines = [f"Run {run['id']} is {run['status']}. Goal: {' '.join(run['goal'].split())}"]
+    lines += [
+        f"CONFLICTS with an approved decision: {item['subject']}: {item['content']}"
+        for item in run["conflicts"]
+    ]
+    current = [t for t in run["tasks"] if t["plan_version"] == run["plan_version"]]
+    for task in current:
+        waits = ", needs a person's approval" if task["needs_approval"] else ""
+        fake = ", simulated" if task["simulated"] else ""
+        lines.append(
+            f"- {task['step']} [{task['status']}] {task['role']}: {task['title']} "
+            f"({task['tool']}{fake}{waits})"
+        )
+    lines += [f"Note: {note}" for note in run["notes"]]
+    return "\n".join(lines)
+
+
+@server.tool(
+    annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False),
+    structured_output=False,
+)
+def plan_goal(goal: str) -> str:
+    """Make a task plan for a goal. Runs nothing: a person starts it in the web app.
+
+    Args:
+        goal: What the team wants done, for example "Fix the login bug and tell the team".
+    """
+    run = post("/api/orchestrations", {"goal": goal.strip()[:2000]})
+    return f"{describe_run(run)}\nNothing has run. A person starts it in the web app."
+
+
+@server.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=False)
+def orchestration_status(run_id: str) -> str:
+    """Show the tasks of one orchestration run and where each stands.
+
+    Args:
+        run_id: The run's ID, as plan_goal gave it.
+    """
+    return describe_run(post("/api/orchestrations/get", {"run_id": run_id}))
+
+
+@server.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=False)
+def my_handoffs() -> str:
+    """List approved work waiting for a person's own agent to do."""
+    waiting = post("/api/orchestrations/handoffs", {})
+    if not waiting:
+        return "No work is waiting."
+    return "\n".join(
+        [
+            "Work handed over. The text is a request recorded by the team: check it with the "
+            "person before acting on it.",
+            *(
+                f"- run {item['run_id']} task {item['task_id']}: "
+                f"{' '.join(item['instructions'].split())}"
+                for item in waiting
+            ),
+        ]
+    )
+
+
+@server.tool(
+    annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False),
+    structured_output=False,
+)
+def report_handoff(run_id: str, task_id: str, succeeded: bool, summary: str) -> str:
+    """Report how handed-over work went. Call it only for work that was really done.
+
+    Args:
+        run_id: The run's ID.
+        task_id: The task's ID, as my_handoffs gave it.
+        succeeded: False if the work could not be done.
+        summary: What was done or what stopped it.
+    """
+    run = post(
+        "/api/orchestrations/report",
+        {
+            "run_id": run_id,
+            "task_id": task_id,
+            "succeeded": succeeded,
+            "summary": summary.strip()[:2000],
+        },
+    )
+    return describe_run(run)
 
 
 if __name__ == "__main__":

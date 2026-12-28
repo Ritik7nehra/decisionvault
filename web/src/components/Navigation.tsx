@@ -2,11 +2,11 @@
 
 import { useRef } from "react";
 
-export const TABS = ["decisions", "trace", "insights"] as const;
+export const TABS = ["decisions", "tasks", "trace", "insights"] as const;
 export type Tab = (typeof TABS)[number];
 export type View = "chat" | Tab;
 
-const LABELS: Record<View, string> = { chat: "Chat", decisions: "Decisions", trace: "Trace", insights: "Insights" };
+const LABELS: Record<View, string> = { chat: "Chat", decisions: "Decisions", tasks: "Tasks", trace: "Trace", insights: "Insights" };
 
 function Waiting({ count }: { count: number }) {
   return count ? <span className="waiting-badge">{count}</span> : null;

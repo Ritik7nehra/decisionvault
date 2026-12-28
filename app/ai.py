@@ -61,6 +61,10 @@ class BedrockAIService(AIService):
             ),
         )
 
+    @property
+    def runtime_client(self) -> Any:
+        return self._client
+
     def embed(self, text: str) -> list[float]:
         clean_text = text.strip()
         if not clean_text:

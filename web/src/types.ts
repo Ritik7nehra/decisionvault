@@ -2,6 +2,7 @@
 
 export type MemoryType = "decision" | "constraint" | "preference" | "fact" | "task";
 export type MemoryStatus = "active" | "proposed" | "superseded" | "rejected";
+export type DataClass = "public" | "internal" | "confidential" | "restricted";
 
 export interface Memory {
   id: string;
@@ -15,6 +16,7 @@ export interface Memory {
   created_at: string;
   updated_at: string;
   superseded_by_id: string | null;
+  data_class: DataClass;
   replaces_memory_ids: string[];
 }
 
@@ -79,6 +81,7 @@ export interface Config {
   database_configured: boolean;
   mcp_configured: boolean;
   mcp_inspector_enabled: boolean;
+  sign_in: boolean;
 }
 
 export interface McpResult {
@@ -90,4 +93,47 @@ export interface Workspace {
   id: string;
   token: string;
   name: string;
+}
+
+export interface RunTask {
+  id: string;
+  step: string;
+  plan_version: number;
+  title: string;
+  role: string;
+  tool: string;
+  risk: string;
+  simulated: boolean;
+  needs_approval: boolean;
+  arguments: Record<string, unknown>;
+  status: string;
+  action_hash: string;
+  result: Record<string, unknown> | null;
+  error: string | null;
+}
+
+export interface AuditEvent {
+  actor: string;
+  event: string;
+  step: string | null;
+  created_at: string;
+}
+
+export interface Run {
+  id: string;
+  goal: string;
+  status: string;
+  planner: string;
+  plan_version: number;
+  notes: string[];
+  conflicts: { subject: string; content: string }[];
+  tasks: RunTask[];
+  audit: AuditEvent[];
+}
+
+export interface RunSummary {
+  id: string;
+  goal: string;
+  status: string;
+  waiting_approvals: number;
 }

@@ -10,8 +10,19 @@ GRANT SELECT, INSERT, UPDATE ON TABLE
     conversations,
     messages,
     memories,
-    agent_runs
+    agent_runs,
+    workspace_members,
+    orchestration_runs,
+    orchestration_tasks,
+    orchestration_approvals,
+    tool_calls,
+    member_sessions,
+    sign_in_requests
 TO decisionvault_app;
 
+-- The audit trail can be added to and read, never changed.
+GRANT SELECT, INSERT ON TABLE audit_events TO decisionvault_app;
+
 -- The application never deletes records during normal operation.
--- Keep DELETE ungranted for a smaller blast radius.
+-- Keep DELETE ungranted for a smaller blast radius. scripts/purge_retention.py and
+-- scripts/reset_approvers.py are run by an operator with a different user.

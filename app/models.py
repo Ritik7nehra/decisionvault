@@ -110,6 +110,7 @@ class MemoryView(BaseModel):
     created_at: datetime
     updated_at: datetime
     superseded_by_id: UUID | None = None
+    data_class: str = "internal"
     replaces_memory_ids: list[UUID] = Field(default_factory=list)
 
 
@@ -152,6 +153,16 @@ class ResolveMemoryRequest(WorkspaceCredentials):
     approve: bool
 
 
+class ClassifyMemoryRequest(WorkspaceCredentials):
+    memory_id: UUID
+    data_class: Literal["public", "internal", "confidential", "restricted"]
+
+
+class ClassifyMemoryResponse(BaseModel):
+    memory_id: UUID
+    data_class: str
+
+
 class ResolveMemoryResponse(BaseModel):
     memory_id: UUID
     status: Literal["active", "rejected"]
@@ -184,6 +195,7 @@ class PublicConfigResponse(BaseModel):
     database_configured: bool
     mcp_configured: bool
     mcp_inspector_enabled: bool
+    sign_in: bool = False
 
 
 class HealthResponse(BaseModel):

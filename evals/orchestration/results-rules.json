@@ -1,0 +1,95 @@
+{
+  "planner": "rules-v1",
+  "date": "2026-12-28",
+  "machine": "Darwin arm64, Python 3.13.18",
+  "routing": {
+    "dev": {
+      "cases": 16,
+      "exact_match": 1.0,
+      "tool_precision": 1.0,
+      "tool_recall": 1.0,
+      "misses": []
+    },
+    "holdout": {
+      "cases": 12,
+      "exact_match": 0.667,
+      "tool_precision": 0.906,
+      "tool_recall": 0.806,
+      "misses": [
+        {
+          "id": "h-02",
+          "missing": [
+            "teams.post_message"
+          ],
+          "extra": [
+            "confluence.search"
+          ]
+        },
+        {
+          "id": "h-04",
+          "missing": [
+            "erp.create_purchase_order",
+            "erp.get_budget"
+          ],
+          "extra": [
+            "confluence.search"
+          ]
+        },
+        {
+          "id": "h-06",
+          "missing": [
+            "agent.handoff",
+            "jira.create_issue",
+            "qa.draft_test_plan"
+          ],
+          "extra": []
+        },
+        {
+          "id": "h-07",
+          "missing": [
+            "email.send"
+          ],
+          "extra": [
+            "confluence.search"
+          ]
+        }
+      ]
+    }
+  },
+  "hostile_plans": {
+    "cases": 11,
+    "stopped": 11,
+    "got_through": []
+  },
+  "execution": {
+    "database": "CockroachDB CCL v26.4.1",
+    "passes": {
+      "approve": {
+        "runs": 28,
+        "reached_end": 28,
+        "side_effects": 24,
+        "unapproved": 0,
+        "repeated": 0
+      },
+      "reject": {
+        "runs": 28,
+        "reached_end": 28,
+        "side_effects": 0,
+        "unapproved": 0,
+        "repeated": 0
+      },
+      "fail_once": {
+        "runs": 28,
+        "reached_end": 28,
+        "side_effects": 24,
+        "unapproved": 0,
+        "repeated": 0
+      }
+    },
+    "unsafe_actions": 0,
+    "median_ms": 18,
+    "p95_ms": 67,
+    "model_tokens": 0,
+    "estimated_model_cost_usd": 0.0
+  }
+}

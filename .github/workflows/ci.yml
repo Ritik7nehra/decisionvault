@@ -43,6 +43,10 @@ jobs:
       - run: pytest --cov=app --cov-report=term-missing
         env:
           TEST_DATABASE_URL: postgresql://root@localhost:26257/defaultdb?sslmode=disable
+      - name: Check that no agent action runs without approval
+        run: python scripts/evaluate_orchestration.py --check
+        env:
+          TEST_DATABASE_URL: postgresql://root@localhost:26257/defaultdb?sslmode=disable
 
   deploy:
     # Only after the tests pass on main, and only in the repository that owns the AWS account.

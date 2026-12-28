@@ -18,6 +18,7 @@ after(() => server.close());
 const { ConflictCard, Message } = await server.ssrLoadModule("/src/components/Messages.tsx");
 const { MemoryCard } = await server.ssrLoadModule("/src/components/MemoryCard.tsx");
 const { NO_LINKS } = await server.ssrLoadModule("/src/format.ts");
+const { TaskCard, outcome } = await server.ssrLoadModule("/src/components/TaskCard.tsx");
 
 const render = (component: unknown, props: object) =>
   renderToStaticMarkup(createElement(component as never, props));
@@ -28,6 +29,7 @@ const memory = (id: string, status: string, content: string) => ({
   status,
   content,
   memory_type: "decision",
+  data_class: "internal",
   subject: "authentication",
   importance: 4,
   created_at: "2026-12-01T10:00:00Z",
@@ -95,4 +97,66 @@ test("only a search match says why it was found", () => {
   assert.doesNotMatch(render(MemoryCard, { ...props, memory: stored }), /close in meaning/);
   const found = { ...stored, similarity: 0.42, matched_by: ["words", "meaning"] };
   assert.match(render(MemoryCard, { ...props, memory: found }), /Has your words.*42% close in meaning/);
+});
+
+const task = (status: string, extra: object = {}) => ({
+  id: "1",
+  step: "t2",
+  title: "Send the email",
+  role: "operations",
+  tool: "email.send",
+  simulated: true,
+  needs_approval: true,
+  arguments: { to: ["team@example.com"], subject: "Release" },
+  status,
+  result: null,
+  error: null,
+  ...extra,
+});
+
+const taskCard = (value: object, canApprove: boolean) =>
+  render(TaskCard, {
+    task: value,
+    canApprove,
+    busy: false,
+    onDecide: nothing,
+    onRetry: nothing,
+    onReport: nothing,
+  });
+
+test("an approval shows exactly what would be done, and is locked without an approver", () => {
+  const locked = taskCard(task("awaiting_approval"), false);
+  assert.match(locked, /simulated.*team@example\.com.*Release/);
+  assert.match(locked, /disabled=""[^>]*>Approve/);
+  assert.doesNotMatch(taskCard(task("awaiting_approval"), true), /disabled/);
+});
+
+test("a call that may have happened says so", () => {
+  const html = taskCard(task("failed", { error: "outcome_unknown" }), true);
+  assert.match(html, /may have happened.*Retry/);
+});
+
+test("results read as sentences", () => {
+  assert.equal(outcome({ simulated: false, decisions: [] }), "No approved decision found.");
+  assert.equal(outcome({ simulated: true, po_number: "PO-1" }), "po number: PO-1");
+});
+
+test("a step that reaches real Jira says so, and lists what it found", () => {
+  const task = (simulated: boolean) => ({
+    id: "1", step: "t2", title: "Open a tracking issue", role: "engineering", tool: "jira.create_issue",
+    status: "awaiting_approval", needs_approval: true, simulated, arguments: { project: "KAN" },
+    result: null, error: null, routing_reason: "", action_hash: "",
+  });
+  const card = (simulated: boolean) =>
+    render(TaskCard, {
+      task: task(simulated), canApprove: true, busy: false,
+      onDecide: nothing, onRetry: nothing, onReport: nothing,
+    });
+
+  assert.match(card(false), /real Jira/);
+  assert.doesNotMatch(card(true), /real Jira/);
+  assert.equal(
+    outcome({ simulated: false, issues: [{ key: "KAN-1", summary: "Fix login" }] }),
+    "Issues found: KAN-1 Fix login",
+  );
 });

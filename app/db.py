@@ -4,6 +4,7 @@ import hashlib
 import secrets
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -14,6 +15,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from app.audit import record_event
+from app.classes import AGENT_MAXIMUM, allowed, highest
 from app.search import CANDIDATES, any_word_query, is_lookup, merge, plain_words
 
 METRIC_COLUMNS = (
@@ -54,6 +57,48 @@ class RateLimitError(RuntimeError):
     pass
 
 
+class ApproverRequired(PermissionError):
+    """The workspace has an approver, so this change needs that key."""
+
+
+def find_member(
+    conn: Connection[Any], workspace_id: UUID, digest: str
+) -> dict[str, Any] | None:
+    """The member behind a key or a sign-in session that is neither revoked nor expired."""
+    return conn.execute(
+        """
+        SELECT id, name, role, FALSE AS signed_in
+        FROM workspace_members
+        WHERE workspace_id = %s AND key_hash = %s
+          AND revoked_at IS NULL AND expires_at > now()
+        UNION ALL
+        SELECT m.id, m.name, m.role, TRUE AS signed_in
+        FROM member_sessions AS s
+        JOIN workspace_members AS m ON m.id = s.member_id
+        WHERE s.workspace_id = %s AND s.key_hash = %s
+          AND s.expires_at > now() AND m.revoked_at IS NULL
+        """,
+        (workspace_id, digest, workspace_id, digest),
+    ).fetchone()
+
+
+def has_approver(conn: Connection[Any], workspace_id: UUID) -> bool:
+    """An expired key still counts: letting it lapse must not hand approval to the owner."""
+    return conn.execute(
+        """
+        SELECT 1 FROM workspace_members
+        WHERE workspace_id = %s AND role = 'approver' AND revoked_at IS NULL
+        LIMIT 1
+        """,
+        (workspace_id,),
+    ).fetchone() is not None
+
+
+def member_actor(role: str, name: str, signed_in: bool) -> str:
+    """How a member is named in the audit trail."""
+    return f"{role}:{name}" + (" (signed in)" if signed_in else "")
+
+
 @dataclass(frozen=True)
 class TurnContext:
     workspace_id: UUID
@@ -75,6 +120,7 @@ def _found_columns(dimension: int) -> str:
             created_at,
             updated_at,
             superseded_by_id,
+            data_class,
             1 - (embedding <=> %s::VECTOR({dimension})) AS similarity
     """
 
@@ -158,6 +204,12 @@ class Database:
         if last_error is not None:
             raise last_error
         raise RuntimeError("transaction retry loop ended unexpectedly")
+
+    def run_transaction[T](self, operation: Callable[[Connection[Any]], T]) -> T:
+        return self._run_transaction(operation)
+
+    def connection(self) -> AbstractContextManager[Connection[Any]]:
+        return self._get_pool().connection()
 
     def _verify_workspace(self, conn: Connection[Any], workspace_id: UUID, token: str) -> None:
         row = conn.execute(
@@ -332,26 +384,59 @@ class Database:
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """The two ranked lists before merging: closest in meaning, then matching words."""
         vector = self._vector_literal(embedding)
-        dimension = self.embedding_dimension
         with self._get_pool().connection() as conn:
             self._verify_workspace(conn, workspace_id, token)
-            by_meaning = conn.execute(
-                memory_search_sql(dimension, include_history),
-                (vector, workspace_id, vector, CANDIDATES),
+            return self._candidates(conn, workspace_id, vector, text, include_history)
+
+    def _candidates(
+        self,
+        conn: Connection[Any],
+        workspace_id: UUID,
+        vector: str,
+        text: str,
+        include_history: bool,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        dimension = self.embedding_dimension
+        by_meaning = conn.execute(
+            memory_search_sql(dimension, include_history),
+            (vector, workspace_id, vector, CANDIDATES),
+        ).fetchall()
+        query = ""
+        if words := plain_words(text):
+            stems = conn.execute(
+                "SELECT to_tsvector('english', %s)::STRING AS stems", (words,)
+            ).fetchone()
+            query = any_word_query(stems["stems"])
+        by_words = []
+        if query:
+            by_words = conn.execute(
+                word_search_sql(dimension, include_history),
+                (vector, workspace_id, query, query, CANDIDATES),
             ).fetchall()
-            query = ""
-            if words := plain_words(text):
-                stems = conn.execute(
-                    "SELECT to_tsvector('english', %s)::STRING AS stems", (words,)
-                ).fetchone()
-                query = any_word_query(stems["stems"])
-            by_words = []
-            if query:
-                by_words = conn.execute(
-                    word_search_sql(dimension, include_history),
-                    (vector, workspace_id, query, query, CANDIDATES),
-                ).fetchall()
         return [dict(row) for row in by_meaning], [dict(row) for row in by_words]
+
+    def related_memories(
+        self,
+        workspace_id: UUID,
+        embedding: list[float],
+        limit: int,
+        *,
+        text: str = "",
+        clearance: str = AGENT_MAXIMUM,
+    ) -> list[dict[str, Any]]:
+        """Active memories for a caller the service has ALREADY authorised. No token check.
+
+        Nothing above the clearance is returned.
+        """
+        vector = self._vector_literal(embedding)
+        with self._get_pool().connection() as conn:
+            found = self._candidates(
+                conn, workspace_id, vector, text if is_lookup(text) else "", False
+            )
+        by_meaning, by_words = (
+            [row for row in ranked if allowed(row["data_class"], clearance)] for ranked in found
+        )
+        return merge(by_meaning, by_words, limit)
 
     def search_memories(
         self,
@@ -387,6 +472,7 @@ class Database:
                     created_at,
                     updated_at,
                     superseded_by_id,
+                    data_class,
                     metadata->'replaces' AS replaces_memory_ids
                 FROM memories
                 WHERE workspace_id = %s
@@ -461,6 +547,14 @@ class Database:
             )
 
             if should_store and new_memory_id is not None and vector is not None:
+                # A replacement is at least as sensitive as what it would replace.
+                data_class = highest(
+                    row["data_class"] for row in conn.execute(
+                        "SELECT data_class FROM memories "
+                        "WHERE workspace_id = %s AND id = ANY(%s::UUID[])",
+                        (turn.workspace_id, pending_ids),
+                    ).fetchall()
+                )
                 conn.execute(
                     f"""
                     INSERT INTO memories (
@@ -475,11 +569,12 @@ class Database:
                         confidence,
                         status,
                         embedding,
-                        metadata
+                        metadata,
+                        data_class
                     )
                     VALUES (
                         %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s::VECTOR({self.embedding_dimension}), %s
+                        %s::VECTOR({self.embedding_dimension}), %s, %s
                     )
                     """,
                     (
@@ -503,7 +598,19 @@ class Database:
                                 "replaces": [str(value) for value in pending_ids],
                             }
                         ),
+                        data_class,
                     ),
+                )
+                record_event(
+                    conn,
+                    turn.workspace_id,
+                    "owner",
+                    "memory_proposed" if pending_ids else "memory_stored",
+                    details={
+                        "memory_id": str(new_memory_id),
+                        "memory_type": memory_action["memory_type"],
+                        "replaces": [str(value) for value in pending_ids],
+                    },
                 )
 
             conn.execute(
@@ -552,13 +659,56 @@ class Database:
 
         return self._run_transaction(operation)
 
+    def _authorize_change(
+        self, conn: Connection[Any], workspace_id: UUID, token: str
+    ) -> str:
+        """Who may approve, reject or reclassify a decision. Returns the audit actor.
+
+        The workspace key, until the workspace has an approver. From then on, only an approver.
+        """
+        if not has_approver(conn, workspace_id):
+            self._verify_workspace(conn, workspace_id, token)
+            return "owner"
+        member = find_member(conn, workspace_id, self._token_hash(token))
+        if member is not None and member["role"] == "approver":
+            return member_actor(member["role"], member["name"], member["signed_in"])
+        if member is None:
+            self._verify_workspace(conn, workspace_id, token)  # a wrong key is just wrong
+        raise ApproverRequired("This workspace has an approver, so this needs the approver key.")
+
+    def classify_memory(
+        self, workspace_id: UUID, token: str, memory_id: UUID, data_class: str
+    ) -> dict[str, Any]:
+        def operation(conn: Connection[Any]) -> dict[str, Any]:
+            actor = self._authorize_change(conn, workspace_id, token)
+            row = conn.execute(
+                "SELECT data_class FROM memories WHERE id = %s AND workspace_id = %s FOR UPDATE",
+                (memory_id, workspace_id),
+            ).fetchone()
+            if row is None:
+                raise MemoryNotFoundError("Memory not found in this workspace")
+            if row["data_class"] != data_class:
+                conn.execute(
+                    "UPDATE memories SET data_class = %s, updated_at = now() "
+                    "WHERE id = %s AND workspace_id = %s",
+                    (data_class, memory_id, workspace_id),
+                )
+                record_event(
+                    conn, workspace_id, actor, "memory_classified",
+                    details={"memory_id": str(memory_id), "from": row["data_class"],
+                             "to": data_class},
+                )
+            return {"memory_id": memory_id, "data_class": data_class}
+
+        return self._run_transaction(operation)
+
     def resolve_proposal(
         self, workspace_id: UUID, token: str, memory_id: UUID, approve: bool
     ) -> dict[str, Any]:
         """Apply or discard a change that is waiting for a person."""
 
         def operation(conn: Connection[Any]) -> dict[str, Any]:
-            self._verify_workspace(conn, workspace_id, token)
+            actor = self._authorize_change(conn, workspace_id, token)
             row = conn.execute(
                 """
                 SELECT status, metadata
@@ -606,6 +756,16 @@ class Database:
                 WHERE id = %s AND workspace_id = %s
                 """,
                 (status, memory_id, workspace_id),
+            )
+            record_event(
+                conn,
+                workspace_id,
+                actor,
+                "memory_approved" if approve else "memory_rejected",
+                details={
+                    "memory_id": str(memory_id),
+                    "superseded": [str(value) for value in superseded_ids],
+                },
             )
             return {
                 "memory_id": memory_id,

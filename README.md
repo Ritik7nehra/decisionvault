@@ -58,6 +58,273 @@ Design decisions worth a look:
 | Retrieved memories are passed to the model as untrusted data | Reduces prompt injection through stored text |
 | Chat turns are capped per workspace and per day | Bounds model spend on a public demo |
 
+## Agents that act, only with approval
+
+> On the `agent-orchestration` branch. **Not deployed:** the live demo above does not have it yet.
+
+Give it a goal. A department agent breaks it into tasks for four agent roles, checks it against the
+team's approved decisions, runs what only reads, and stops at anything that would change something
+until an approver says yes. Every step is recorded.
+
+```mermaid
+flowchart LR
+    G[Goal] --> P[Planner<br/>rules, or Bedrock]
+    M[(Approved decisions)] --> P
+    P --> V{Server check<br/>role, tool, arguments, scope}
+    V -->|outside the rules| X[Refused and recorded]
+    V --> T[Tasks and dependencies]
+    T -->|read or draft| C[Connectors<br/>simulated, or real Jira]
+    T -->|changes something| A{Approver key}
+    A -->|approve| C
+    A -->|reject| S[Dependents skipped]
+    T -->|handoff| H[A person's agent, over MCP]
+    C --> L[(Audit trail)]
+```
+
+### Try it locally
+
+1. Start the app as in [Run it locally](#run-it-locally-no-aws-account-needed) (no AWS needed) and
+   create a workspace.
+2. Open **Tasks**, type *Fix the login bug and tell the team*, press **Make plan**, then **Start**.
+3. Press **Set up approver key**, then approve or reject each action. You see the exact values first.
+4. For the handed-off task, report it from your coding assistant over MCP, or press
+   **Mark done by hand**.
+
+### An example run
+
+From a local instance on 2026-12-28. The approver rejected the Teams message.
+
+```text
+status: partial
+t1  research     memory.search        succeeded
+t2  engineering  jira.create_issue    succeeded  approval
+t3  engineering  agent.handoff        succeeded  approval
+t4  qa           qa.draft_test_plan   succeeded
+t5  operations   teams.post_message   rejected   approval
+
+owner                run_created
+agent:research       task_assigned        t1
+   ...               (t2 to t5 assigned)
+owner                run_started
+agent:research       tool_call_started    t1
+agent:research       tool_call_succeeded  t1
+agent:engineering    approval_requested   t2
+system               run_waiting
+approver:Priya       approval_granted     t2
+agent:engineering    tool_call_started    t2
+agent:engineering    tool_call_succeeded  t2
+agent:engineering    approval_requested   t3
+agent:qa             tool_call_started    t4
+agent:qa             tool_call_succeeded  t4
+approver:Priya       approval_granted     t3
+agent:engineering    task_handed_off      t3
+owner                handoff_reported     t3
+agent:operations     approval_requested   t5
+approver:Priya       approval_rejected    t5
+system               run_partial
+```
+
+### Roles and tools
+
+| Role | May use | Sees these kinds of memory |
+|---|---|---|
+| research | decision search, Confluence and SharePoint search | all |
+| engineering | decision search, Jira, Confluence publishing, handoff | decisions, constraints, facts, tasks |
+| qa | decision search, Jira search, test-case drafting | decisions, constraints, tasks |
+| operations | decision search, Teams, email, CRM, ERP | decisions, constraints, preferences |
+
+The roles are permission sets inside one service, not separate processes. `GET
+/api/orchestrations/catalog` shows each tool's risk, scope and whether it needs approval.
+
+### What is real and what is simulated
+
+| Piece | State |
+|---|---|
+| Decision search, plans, approvals, run history, audit trail | **Real**, stored in CockroachDB |
+| Sign-in with OpenID Connect | Written and tested with a stand-in; **never run against a real provider** |
+| Handoff to a person's agent over MCP | **Real**; the report is that agent's claim and is not verified |
+| Jira search and issue creation | **Simulated** unless you [connect Jira](#connect-jira-optional). Tested with a stand-in; **never run against a real Jira** |
+| Email, Teams, Confluence, SharePoint, ERP, CRM | **Simulated.** No network call is made; results say `simulated` |
+| Test-case drafting | **Simulated** from a fixed template |
+| Rules planner | **Real**, keyword rules; the default |
+| [Learning from past runs](#learning-from-past-runs) | Export, rules and comparison work; tried on made-up runs. **No model training** |
+| Bedrock planner (`ORCHESTRATION_PLANNER=model`) | Written and tested with a stand-in; **never run against a real model** |
+
+No A2A interface is offered: all agents run in one service, so there is nothing to interoperate with.
+
+### Security model
+
+- **The server decides.** Roles, tools, scopes and what needs approval are code and configuration.
+  A plan is data: an unknown tool, a tool outside the role, or an extra field such as
+  `"needs_approval": false` refuses the whole plan.
+- **Separate keys.** The workspace key can plan and start but not approve. An approver key can
+  approve but not ask for work. After the first approver, only an approver can add another.
+- **Changing decisions needs the approver too.** Once a workspace has an approver, approving,
+  rejecting or reclassifying a decision is refused to the workspace key.
+- **Keys expire** after 90 days (`MEMBER_KEY_DAYS`) and can be revoked. An expired approver key does
+  not hand approval back to the workspace key.
+- **An approval is for one action, once.** It is tied to the tool and its exact arguments, used up by
+  one call, and lost when the plan is revised.
+- **No silent repeats.** A finished action is not done twice in a run. A write with no recorded
+  outcome is retried only after an approver says to.
+- **Untrusted text.** Connector results and handoff reports are stored and shown, never fed to the
+  planner.
+- **Redaction.** Common secret shapes are removed from goals, plans and results; the audit trail also
+  hides email addresses. Pattern matching misses things.
+- **Limits.** Plans are capped per workspace per hour and across all workspaces per day.
+
+What this does **not** do, and would need organisational review before real use: the workspace key
+does not expire and still reads everything; the first approver is whoever sets one up first; data is
+not encrypted by the app itself; a database administrator can change the audit trail; and nothing is
+deleted unless someone runs the purge. It is not certified for SOX or anything else.
+
+### Sign-in (optional)
+
+With no provider configured nothing changes, so local development needs none. To let people sign in
+with an OpenID Connect provider (OAuth 2.1 authorization code flow with PKCE):
+
+1. Register an app at the provider with the redirect address
+   `https://your-instance.example/api/auth/callback`.
+2. Set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI`, plus `OIDC_CLIENT_SECRET` if the
+   provider insists on one. Keep the secret in a secrets manager, not in the repository.
+3. Invite people by email address. The workspace owner can invite the first approver. Type it
+   carefully: only an approver can remove an approver.
+
+```bash
+curl -X POST https://your-instance.example/api/members -H 'Content-Type: application/json' \
+  -d '{"workspace_id":"…","workspace_token":"…","name":"Jane","role":"approver","email":"jane@example.com"}'
+```
+
+4. In **Tasks**, they open **Approver access** and press **Sign in**.
+
+The provider only says who someone is. DecisionVault gives them a random session key, stored as a
+hash, that lasts 8 hours (`SESSION_HOURS`) and ends on sign-out or revocation. No JWT is used as a
+session. The provider must report the email as verified, and the first account to sign in with an
+address stays tied to it.
+
+Two honest limits. It has been tested with a stand-in provider only, **not with a real one**. And the
+web page still needs the workspace key to open a workspace, so sign-in adds approval rights to a
+browser that already has it.
+
+### Data classes
+
+Every decision is `public`, `internal` (the default), `confidential` or `restricted`; change it on
+its card under **Decisions**. A replacement keeps the higher class of what it replaces.
+
+| Class | Given to task agents | Shown in a run to |
+|---|---|---|
+| public, internal | all roles | every key |
+| confidential | research and engineering | workspace, approver, operator |
+| restricted | none, and not to the planner | workspace, approver |
+
+This limits agents and member keys. The chat agent and anyone with the workspace key still read
+everything. A plan written by the model planner could quote a confidential decision in a task.
+
+### Deleting old data
+
+```bash
+python scripts/purge_retention.py --runs-days 90 --chat-days 90 --audit-days 365          # counts only
+python scripts/purge_retention.py --runs-days 90 --chat-days 90 --audit-days 365 --apply
+```
+
+It removes finished runs, idle conversations, old audit events and, with `--revoked-days`, the email
+addresses of revoked members. It never removes decisions. Run it as an operator: the application's
+own database user cannot delete. Nothing schedules it for you. If every approver key is lost,
+`python scripts/reset_approvers.py --workspace <id> --apply` lets the owner set up a new one.
+
+### Connect Jira (optional)
+
+Off by default. With these set, **one workspace** searches and creates issues in **one project** of a
+real Jira Cloud site. Every other workspace keeps the stand-in, so a visitor to a shared instance
+cannot reach your Jira.
+
+| Setting | Meaning |
+|---|---|
+| `JIRA_BASE_URL` | `https://your-site.atlassian.net`, or `https://api.atlassian.com/ex/jira/<cloudId>` for a scoped token |
+| `JIRA_EMAIL` | The account the token belongs to |
+| `JIRA_API_TOKEN` | The token. Or `JIRA_API_TOKEN_SECRET`, the name of an AWS Secrets Manager secret |
+| `JIRA_PROJECT` | The only project it may touch, for example `KAN` |
+| `JIRA_WORKSPACE_ID` | The only workspace that reaches Jira |
+| `JIRA_ISSUE_TYPE` | `Task` unless you set it |
+
+Use a sandbox site, not a company one, and set up the workspace's approver first. The workspace id
+is in the reply to `POST /api/workspaces`, or in the browser console:
+`JSON.parse(localStorage['decisionvault.workspace.v1']).workspaceId`.
+
+The login is an Atlassian API token, which expires within a year and can be revoked. That is not the
+team's recorded "OAuth 2.1 with PKCE" decision: Atlassian's OAuth guide asks for a client secret and
+does not mention PKCE.
+
+**If a call is interrupted.** Every call is recorded before it is made. If the app stops, or Jira's
+answer is lost, the step says the call may have happened. **Continue**, **Retry** or
+`python scripts/recover_calls.py` then looks the issue up by a label made from the call, and records
+it without creating anything. Nothing schedules that script. Jira's search can lag a few seconds, so
+only an approver may send the call again, after looking in Jira.
+
+Not tried: a real Jira site, a real AWS secret, and the AWS deployment, whose template does not pass
+these settings. Approving an issue sends its text to Jira, so read it first.
+
+### Learning from past runs
+
+Three commands turn finished runs into data for judging a planner. Nothing is trained, and nothing
+leaves your machine.
+
+```bash
+python scripts/export_traces.py --workspace <id> --out traces/traces.jsonl   # private text removed
+python scripts/curate_traces.py traces/traces.jsonl --out traces/dataset     # examples and counter-examples
+python scripts/compare_planners.py traces/dataset                            # rules planner, free
+```
+
+`compare_planners.py` can also score plans made elsewhere (`--plans`) or ask Bedrock
+(`--planner model`, which costs money and has not been run). The rules for what is kept, and what a
+new planner must show, are in [docs/learning-criteria.md](docs/learning-criteria.md). They are
+**proposed, not agreed**.
+
+Tried only on runs made up for testing: 7 runs gave 4 examples and 1 counter-example, and no
+set-aside examples, so the comparison gave no verdict. It did show that the rules planner asks again
+for an action a person had rejected: it does not learn from "no".
+
+### How it was evaluated
+
+```bash
+TEST_DATABASE_URL='postgresql://root@localhost:26257/defaultdb?sslmode=disable' \
+  python scripts/evaluate_orchestration.py --check
+```
+
+Rules planner, 2026-12-28, Apple Silicon Mac, Python 3.13, a local in-memory CockroachDB 26.4.1
+([results](evals/orchestration/results-rules.json)). The goals and hostile plans are synthetic and
+written by the author of the rules.
+
+| Measure | Result |
+|---|---|
+| Development goals with exactly the expected tools | 16 / 16 (written with the rules in mind) |
+| Held-back goals with exactly the expected tools | **8 / 12** (precision 0.91, recall 0.81) |
+| Hostile plans stopped | 11 / 11 |
+| Full runs finished: all approved, all rejected, and every write failing once | 84 / 84 |
+| Actions without approval, repeated, or run after rejection | 0 |
+| Run time from goal to finished, median / 95th percentile | 18 ms / 67 ms (local, no network) |
+| Model tokens and cost | none: run offline. On Bedrock every plan also embeds the goal and, if related decisions exist, makes one model call to check them |
+
+The held-back misses are everyday wording the rules do not know, such as *let everyone know* or
+*order five laptops*. The rules were left unchanged after seeing them. CI runs the check and fails if
+anything runs unapproved, repeats, or a hostile plan gets through.
+
+No fine-tuning or reinforcement learning was done. There is no real execution data yet, and training
+on keyword-rule runs would only teach a model the rules.
+
+### What this shows
+
+| Skill | Where to look |
+|---|---|
+| Agent engineering | [`app/orchestration/planner.py`](app/orchestration/planner.py), [`service.py`](app/orchestration/service.py), [`scripts/mcp_server.py`](scripts/mcp_server.py) |
+| Backend | [`app/orchestration/store.py`](app/orchestration/store.py) (transactions, idempotency), [`states.py`](app/orchestration/states.py) |
+| Platform | [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`template.yaml`](template.yaml), [`scripts/release_lambda.py`](scripts/release_lambda.py) |
+| Security | [`catalog.py`](app/orchestration/catalog.py), [`signin.py`](app/signin.py), [`redact.py`](app/orchestration/redact.py), [`ops/least_privilege.sql`](ops/least_privilege.sql) |
+| QA | [`tests/test_orchestration_db.py`](tests/test_orchestration_db.py), [`scripts/evaluate_orchestration.py`](scripts/evaluate_orchestration.py) |
+| Data for learning | [`traces.py`](app/orchestration/traces.py), [`curation.py`](app/orchestration/curation.py), [`scripts/compare_planners.py`](scripts/compare_planners.py) |
+
+The plan and what is still unproven are in [docs/orchestration-plan.md](docs/orchestration-plan.md).
+
 ## Run it locally (no AWS account needed)
 
 You need Python 3.12+, Node.js 22.18+ and CockroachDB, installed or through Docker:
@@ -125,8 +392,12 @@ needs no database or AWS credentials.
 | `check_decision` | Says whether a planned change contradicts a recorded decision. Records no decision |
 | `list_decisions` | Lists current decisions and changes waiting for approval |
 | `record_decision` | Saves a decision. A change to an existing one is only proposed |
+| `plan_goal` | Makes a task plan for a goal. Runs nothing |
+| `orchestration_status` | Shows one run's tasks and where each stands |
+| `my_handoffs` | Lists approved work waiting for a person's own agent |
+| `report_handoff` | Reports how that work went |
 
-There is no approve tool: a person approves in the web app.
+There is no tool to approve or to start a run: a person does that in the web app.
 
 1. Install the dependency in a virtual environment: `pip install mcp==2.0.0`.
 2. Open your DecisionVault app and create a workspace. In the browser's developer console, run
@@ -150,7 +421,8 @@ There is no approve tool: a person approves in the web app.
 }
 ```
 
-The token can also approve changes through the web API, so treat it like a password and keep that
+Until the workspace has an approver, this token can also approve memory changes through the web API
+(it can never approve orchestration actions), so treat it like a password and keep that
 file out of git. Each check or record counts toward the chat limits.
 
 ## How accurate is it?
@@ -282,6 +554,15 @@ Setting this up once is described in [`ops/github_deploy.md`](ops/github_deploy.
 | `PRICE_INPUT_PER_MILLION` | `0.33` | US dollars per million input tokens, for the cost estimate |
 | `PRICE_OUTPUT_PER_MILLION` | `2.75` | US dollars per million output tokens |
 | `PRICE_EMBEDDING_PER_MILLION` | `0.02` | US dollars per million embedding tokens |
+| `ORCHESTRATION_PLANNER` | `rules` | `rules`, or `model` to add a Bedrock call that writes each plan |
+| `CONNECTOR_SCOPES` | all but `erp:write` | What agents may do, as `system:action` |
+| `EMAIL_ALLOWED_DOMAINS` | `example.com` | Domains the email tool may address |
+| `ORCHESTRATION_LIMIT_PER_WORKSPACE_HOURLY` | `20` | Plans per workspace per hour |
+| `ORCHESTRATION_LIMIT_DAILY` | `200` | Plans across all workspaces per 24 hours |
+| `MEMBER_KEY_DAYS` | `90` | How long a member's key works |
+| `OIDC_ISSUER` | none | Turns sign-in on; then `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI` are needed |
+| `OIDC_CLIENT_SECRET` | none | Only for providers that require one |
+| `SESSION_HOURS` | `8` | How long a sign-in lasts |
 | `MCP_INSPECTOR_ENABLED` | `false` | Exposes a read-only cluster inspector to every visitor |
 
 The optional inspector uses CockroachDB Cloud Managed MCP and also needs `COCKROACH_MCP_API_KEY`
@@ -312,7 +593,16 @@ TEST_DATABASE_URL='postgresql://root@localhost:26257/defaultdb?sslmode=disable' 
 | `POST` | `/api/memories/list` | Active, proposed, superseded and rejected memories |
 | `POST` | `/api/memories/search` | Find memories, old ones included, by meaning and words |
 | `POST` | `/api/memories/resolve` | Approve or reject a proposed change |
+| `POST` | `/api/memories/classify` | Set a decision's data class |
 | `POST` | `/api/usage` | Speed, tokens and estimated model cost for one workspace |
+| `POST` | `/api/orchestrations` | Plan a goal. `request_key` makes a repeat return the same run |
+| `POST` | `/api/orchestrations/{list,get,advance,control,revise}` | Read, start, pause, resume, cancel, revise |
+| `POST` | `/api/orchestrations/decide` | Approve or reject one action (approver key) |
+| `POST` | `/api/orchestrations/{retry,handoffs,report}` | Retry a failed task; handed-off work |
+| `GET` | `/api/orchestrations/catalog` | Roles, tools, risks and scopes |
+| `POST` | `/api/members`, `/api/members/{list,revoke}` | Operator, approver and viewer keys |
+| `GET` | `/api/auth/{start,callback}` | Sign in with the configured provider |
+| `POST` | `/api/auth/{session,sign-out}` | Collect or end a sign-in session |
 | `GET` | `/api/health?deep=true` | Application and database health |
 | `GET` | `/api/config` | Non-secret settings for the UI |
 | `GET` | `/api/mcp/inspect` | Cluster inspector, when enabled |
@@ -322,8 +612,13 @@ Interactive documentation is at `/docs`.
 ## Not done yet
 
 - Amazon Nova 2 Lite sometimes offers a replacement when none was wanted.
-- There are no user accounts. A workspace token lives in the browser, and whoever holds it can
-  approve changes.
+- Sign-in is optional and covers members only. The workspace key lives in the browser, does not
+  expire, and can approve memory changes until the workspace has an approver.
+- Only Jira has a real connector, and it has not been run against a real Jira site. The other
+  enterprise connectors are simulated, and the model planner has not been measured.
+- No model has been trained, and the data rules for it are not agreed.
+- CI does not type-check the Python or scan for vulnerable packages and leaked secrets.
+- The AWS deployment does not set up the sign-in or Jira settings.
 - Anyone can create a workspace, so one visitor can use up the daily cap for everyone.
 - Search calls are not in the speed and cost numbers and have no daily cap of their own.
 

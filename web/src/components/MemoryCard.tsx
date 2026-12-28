@@ -1,6 +1,6 @@
 import { STATUS_LABELS, TYPE_LABELS, matchReasons, shortDate } from "../format.ts";
 import type { Links } from "../format.ts";
-import type { FoundMemory, Memory } from "../types.ts";
+import type { DataClass, FoundMemory, Memory } from "../types.ts";
 import { Icon } from "./Icon.tsx";
 
 interface Props {
@@ -10,9 +10,17 @@ interface Props {
   resolving: boolean;
   onJump: (memoryId: string) => void;
   onResolve: (memoryId: string, approve: boolean) => void;
+  onClassify: (memoryId: string, dataClass: DataClass) => void;
 }
 
-export function MemoryCard({ memory, links, flash, resolving, onJump, onResolve }: Props) {
+const CLASS_LABELS: [DataClass, string][] = [
+  ["public", "Public"],
+  ["internal", "Internal"],
+  ["confidential", "Confidential"],
+  ["restricted", "Restricted"],
+];
+
+export function MemoryCard({ memory, links, flash, resolving, onJump, onResolve, onClassify }: Props) {
   const jump = (label: string, target: Memory) => (
     <button type="button" className="link" onClick={() => onJump(target.id)}>{label}</button>
   );
@@ -56,6 +64,18 @@ export function MemoryCard({ memory, links, flash, resolving, onJump, onResolve 
             <i key={level} className={level <= memory.importance ? "on" : ""} />
           ))}
         </span>
+        <select
+          className={`data-class ${memory.data_class}`}
+          aria-label="Data class"
+          title="Confidential and restricted limit what task agents are shown"
+          value={memory.data_class}
+          disabled={resolving}
+          onChange={(event) => onClassify(memory.id, event.target.value as DataClass)}
+        >
+          {CLASS_LABELS.map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
+        </select>
         <span>{shortDate(memory.created_at)}</span>
       </div>
       {memory.status === "proposed" && (

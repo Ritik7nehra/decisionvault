@@ -22,3 +22,5 @@ node_modules/
 # MCP client settings hold a workspace token
 .mcp.json
 .cursor/mcp.json
+# Exported runs and curated data stay on this machine
+traces/

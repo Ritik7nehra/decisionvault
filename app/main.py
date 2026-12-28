@@ -16,6 +16,7 @@ from app.agent import DecisionAgent
 from app.ai import AIServiceError, BedrockAIService, DeterministicAIService
 from app.config import get_settings
 from app.db import (
+    ApproverRequired,
     ConversationNotFoundError,
     Database,
     DatabaseNotConfigured,
@@ -28,6 +29,8 @@ from app.mcp_inspector import CockroachMCPInspector
 from app.models import (
     ChatRequest,
     ChatResponse,
+    ClassifyMemoryRequest,
+    ClassifyMemoryResponse,
     CreateWorkspaceRequest,
     CreateWorkspaceResponse,
     FoundMemory,
@@ -44,6 +47,16 @@ from app.models import (
     UsageRequest,
     UsageResponse,
 )
+from app.orchestration import api as orchestration_api
+from app.orchestration.catalog import Policy
+from app.orchestration.connectors import SandboxConnectors
+from app.orchestration.jira import Jira, secret_from_aws
+from app.orchestration.planner import ModelPlanner, PlanRejected, RulePlanner
+from app.orchestration.service import OrchestrationService, PermissionDenied
+from app.orchestration.states import InvalidMove
+from app.orchestration.store import OrchestrationConflict, RunNotFound, Store
+from app.signin import OidcProvider, SignIns
+from app.signin import router as sign_in_router
 from app.usage import TokenUsage, model_cost_usd
 
 settings = get_settings()
@@ -90,6 +103,58 @@ agent = DecisionAgent(
     ai_service=ai_service,
     history_limit=settings.conversation_history_limit,
     memory_top_k=settings.memory_top_k,
+)
+jira = (
+    Jira(
+        base_url=settings.jira_base_url,
+        email=settings.jira_email,
+        token=(
+            settings.jira_api_token.get_secret_value
+            if settings.jira_api_token.get_secret_value()
+            else secret_from_aws(settings.jira_api_token_secret, settings.aws_region)
+        ),
+        project=settings.jira_project,
+        workspace_id=settings.jira_workspace_id,
+        issue_type=settings.jira_issue_type,
+    )
+    if settings.jira_base_url
+    else None
+)
+app.state.orchestration = OrchestrationService(
+    store=Store(database),
+    planner=(
+        ModelPlanner(client=ai_service.runtime_client, model_id=ai_service.model_id)
+        if settings.orchestration_planner == "model"
+        else RulePlanner()
+    ),
+    connectors=SandboxConnectors(
+        lambda workspace_id, query, clearance: database.related_memories(
+            workspace_id, ai_service.embed(query), settings.memory_top_k, text=query,
+            clearance=clearance,
+        ),
+        jira=jira,
+    ),
+    ai_service=ai_service,
+    policy=Policy(settings.connector_scope_set, settings.email_domain_set),
+    limit_per_workspace_hourly=settings.orchestration_limit_per_workspace_hourly,
+    limit_daily=settings.orchestration_limit_daily,
+    stale_task_seconds=settings.orchestration_stale_task_seconds,
+    member_key_days=settings.member_key_days,
+    sign_in_enabled=bool(settings.oidc_issuer),
+)
+app.state.sign_ins = (
+    SignIns(
+        database,
+        OidcProvider(
+            issuer=settings.oidc_issuer,
+            client_id=settings.oidc_client_id,
+            client_secret=settings.oidc_client_secret,
+            redirect_uri=settings.oidc_redirect_uri,
+        ),
+        session_hours=settings.session_hours,
+    )
+    if settings.oidc_issuer
+    else None
 )
 mcp_inspector = CockroachMCPInspector(
     url=settings.cockroach_mcp_url,
@@ -140,6 +205,11 @@ async def workspace_auth_error(_: Request, exc: WorkspaceAuthenticationError):
     return JSONResponse(status_code=403, content={"detail": str(exc), "code": "workspace_auth"})
 
 
+@app.exception_handler(ApproverRequired)
+async def approver_required(_: Request, exc: ApproverRequired):
+    return JSONResponse(status_code=403, content={"detail": str(exc), "code": "approver_required"})
+
+
 @app.exception_handler(ConversationNotFoundError)
 async def conversation_not_found(_: Request, exc: ConversationNotFoundError):
     return JSONResponse(status_code=404, content={"detail": str(exc), "code": "conversation"})
@@ -178,6 +248,31 @@ async def ai_service_error(_: Request, exc: AIServiceError):
     )
 
 
+@app.exception_handler(PermissionDenied)
+async def permission_denied(_: Request, exc: PermissionDenied):
+    return JSONResponse(status_code=403, content={"detail": str(exc), "code": "permission"})
+
+
+@app.exception_handler(RunNotFound)
+async def run_not_found(_: Request, exc: RunNotFound):
+    return JSONResponse(status_code=404, content={"detail": str(exc), "code": "run"})
+
+
+@app.exception_handler(OrchestrationConflict)
+@app.exception_handler(InvalidMove)
+async def orchestration_conflict(_: Request, exc: RuntimeError):
+    return JSONResponse(status_code=409, content={"detail": str(exc), "code": "run_conflict"})
+
+
+@app.exception_handler(PlanRejected)
+async def plan_rejected(_: Request, exc: PlanRejected):
+    return JSONResponse(status_code=422, content={"detail": str(exc), "code": "plan_rejected"})
+
+
+app.include_router(orchestration_api.router)
+app.include_router(sign_in_router)
+
+
 @app.get("/api/config", response_model=PublicConfigResponse)
 def public_config() -> PublicConfigResponse:
     return PublicConfigResponse(
@@ -191,6 +286,7 @@ def public_config() -> PublicConfigResponse:
         database_configured=settings.database_configured,
         mcp_configured=mcp_inspector.configured,
         mcp_inspector_enabled=settings.mcp_inspector_enabled,
+        sign_in=bool(settings.oidc_issuer),
     )
 
 
@@ -283,6 +379,18 @@ def resolve_memory(payload: ResolveMemoryRequest) -> ResolveMemoryResponse:
         approve=payload.approve,
     )
     return ResolveMemoryResponse(**result)
+
+
+@app.post("/api/memories/classify", response_model=ClassifyMemoryResponse)
+def classify_memory(payload: ClassifyMemoryRequest) -> ClassifyMemoryResponse:
+    """Set how sensitive a decision is, which limits what agents are shown."""
+    result = database.classify_memory(
+        workspace_id=payload.workspace_id,
+        token=payload.workspace_token,
+        memory_id=payload.memory_id,
+        data_class=payload.data_class,
+    )
+    return ClassifyMemoryResponse(**result)
 
 
 @app.post("/api/usage", response_model=UsageResponse)

@@ -159,6 +159,7 @@ class DecisionAgent:
                 created_at=memory["created_at"],
                 updated_at=memory["updated_at"],
                 superseded_by_id=memory["superseded_by_id"],
+                data_class=memory.get("data_class", "internal"),
                 label=memory["label"],
                 similarity=float(memory["similarity"]),
                 matched_by=memory.get("matched_by", []),

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { NO_LINKS, filterMemories, replacementLinks, searchResults, statusCounts } from "../format.ts";
 import type { StatusFilter } from "../format.ts";
-import type { FoundMemory, Memory } from "../types.ts";
+import type { DataClass, FoundMemory, Memory } from "../types.ts";
 import { MemoryCard } from "./MemoryCard.tsx";
 
 const FILTERS: [StatusFilter, string][] = [
@@ -26,6 +26,7 @@ interface Props {
   onShowAll: () => void;
   onRefresh: () => void;
   onResolve: (memoryId: string, approve: boolean) => void;
+  onClassify: (memoryId: string, dataClass: DataClass) => void;
 }
 
 export function Decisions(props: Props) {
@@ -117,6 +118,7 @@ export function Decisions(props: Props) {
             resolving={props.resolving}
             onJump={jump}
             onResolve={props.onResolve}
+            onClassify={props.onClassify}
           />
         ))}
       </div>
