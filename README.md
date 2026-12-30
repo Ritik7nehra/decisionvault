@@ -60,7 +60,8 @@ Design decisions worth a look:
 
 ## Agents that act, only with approval
 
-> On the `agent-orchestration` branch. **Not deployed:** the live demo above does not have it yet.
+> In the live demo, under the **Tasks** tab. Its connectors are **simulated**: nothing outside the app is
+> changed. Sign-in and Jira are not set up there.
 
 Give it a goal. A department agent breaks it into tasks for four agent roles, checks it against the
 team's approved decisions, runs what only reads, and stops at anything that would change something
@@ -261,8 +262,8 @@ answer is lost, the step says the call may have happened. **Continue**, **Retry*
 it without creating anything. Nothing schedules that script. Jira's search can lag a few seconds, so
 only an approver may send the call again, after looking in Jira.
 
-Not tried: a real Jira site, a real AWS secret, and the AWS deployment, whose template does not pass
-these settings. Approving an issue sends its text to Jira, so read it first.
+Not tried: a real Jira site, or a real AWS secret. The AWS template does not pass these settings, so
+the live demo has no Jira connection. Approving an issue sends its text to Jira, so read it first.
 
 ### Learning from past runs
 
